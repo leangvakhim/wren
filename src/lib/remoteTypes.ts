@@ -59,6 +59,10 @@ export interface PhoneMsg {
   isError?: boolean;
   files?: PhoneFile[];
   durationMs?: number;
+  /** Your messages: changed with Edit. */
+  edited?: boolean;
+  /** Your messages that can be edited (not recaps Wren wrote, not shortened for the phone). */
+  editable?: boolean;
   step?: boolean;
   tool?: string;
   approvalState?: Msg['approvalState'];
@@ -155,6 +159,8 @@ export type PhoneRequest =
   | { op: 'watch'; slot: number | null }
   | { op: 'send'; slot: number; text: string; files?: Uploaded[] }
   | { op: 'stop'; slot: number }
+  /** Edit one of your messages: everything after it goes and the AI continues from there. `keepFiles` = keep its attached files. */
+  | { op: 'edit'; slot: number; msg: number; text: string; keepFiles: boolean }
   | { op: 'pause'; slot: number; paused: boolean }
   | { op: 'approve'; slot: number; msg: number; decision: 'allow' | 'allow_session' | 'deny' | 'retry' | 'keep' }
   | { op: 'answer'; slot: number; msg: number; answers: Record<string, string[]> | null }

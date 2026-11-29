@@ -80,6 +80,14 @@ h3 { font-size: 15px; margin: 18px 0 8px; }
 .msg.assistant { max-width: 100%; }
 .anscopy { align-self: flex-start; margin-top: -4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 6px 8px; border-radius: 8px; }
 .anscopy:active { background: var(--surface); }
+.uactions { align-self: flex-end; display: flex; align-items: center; gap: 2px; margin-top: -4px; }
+.uactions small { color: var(--muted); font-size: 11.5px; margin-right: 4px; }
+.editbox { align-self: stretch; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--accent); border-radius: 14px; padding: 8px; background: var(--bg); }
+.editbox textarea { border-radius: 10px; padding: 8px 10px; max-height: 240px; }
+.editbox .keep { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.editwarn, .edithint { margin: 0; font-size: 13px; color: var(--muted); }
+.editwarn { color: var(--text); background: var(--surface); border-radius: 8px; padding: 6px 8px; }
+.editbar { display: flex; justify-content: flex-end; gap: 8px; }
 .msg.error { color: var(--danger); background: var(--danger-bg); border-radius: 12px; padding: 8px 12px; white-space: pre-wrap; font-size: 14px; }
 .msg.notice { background: var(--warn-bg); border-radius: 12px; padding: 8px 12px; font-size: 14px; }
 .msg.info { color: var(--muted); font-size: 14px; }

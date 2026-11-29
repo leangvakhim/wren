@@ -5,6 +5,24 @@ for the version being released to the top of the GitHub release notes, and
 Wren shows it in the update window ("What's new"). Add a section before
 tagging a new version.
 
+## 0.2.4
+
+- **Copy your messages**: a copy icon under every message you sent puts
+  the exact text you typed on the clipboard.
+- **Edit your messages**: the pencil icon next to it turns your message
+  into a text box right where it is. Enter sends, Esc cancels, and you can
+  remove attached files. Everything after that message is removed (Wren
+  asks first when later messages would go) and the AI continues as if you
+  had sent the edited text there. Edited messages show "Edited".
+- **Works while Wren is busy**: editing during a task stops it and
+  continues from your edited message.
+- **A real rewind**: Claude Code and Codex go back in their own saved
+  conversation, so they no longer remember what came after. Antigravity
+  can't go back, so Wren starts it again with a recap of the chat before
+  your edit. Files the AI changed are not undone.
+- **From your phone**: Copy and Edit in the phone chat too, with the
+  option to keep the attached files.
+
 ## 0.2.3
 
 - **Pause and Resume**: a **Pause** button next to Stop freezes the AI and

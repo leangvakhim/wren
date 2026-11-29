@@ -70,6 +70,19 @@ fn session_files(provider: Provider, from: &Path, id: &str) -> Vec<PathBuf> {
     out
 }
 
+/// Whether Claude Code's saved conversation `id` has an entry with this
+/// uuid (a point it can resume at).
+pub fn claude_has_entry(home: &Path, id: &str, uuid: &str) -> bool {
+    if !valid_id(id) || !valid_id(uuid) {
+        return false;
+    }
+    let needle = format!("\"uuid\":\"{uuid}\"");
+    session_files(Provider::Claude, home, id)
+        .iter()
+        .filter(|rel| rel.extension().is_some_and(|e| e == "jsonl"))
+        .any(|rel| std::fs::read_to_string(home.join(rel)).is_ok_and(|t| t.contains(&needle)))
+}
+
 fn copy_path(from: &Path, to: &Path) -> std::io::Result<()> {
     if from.is_dir() {
         std::fs::create_dir_all(to)?;
@@ -141,6 +154,18 @@ mod tests {
         assert_eq!(std::fs::read_to_string(p.join("abc-1.jsonl")).unwrap(), "{\"x\":2}\n");
         assert!(!copy_session(Provider::Claude, &a, &b, "missing").unwrap());
         assert!(copy_session(Provider::Claude, &a, &b, "../etc").is_err());
+    }
+
+    #[test]
+    fn finds_claude_resume_points() {
+        let a = tmp("pt");
+        let p = a.join("projects/-Users-me-proj");
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("s-1.jsonl"), "{\"type\":\"assistant\",\"uuid\":\"u-1\"}\n").unwrap();
+        assert!(claude_has_entry(&a, "s-1", "u-1"));
+        assert!(!claude_has_entry(&a, "s-1", "u-2"));
+        assert!(!claude_has_entry(&a, "s-2", "u-1"));
+        assert!(!claude_has_entry(&a, "s-1", "u-1\",\"x"));
     }
 
     #[test]

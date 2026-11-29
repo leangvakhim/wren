@@ -580,6 +580,11 @@ pub struct Parser {
     claude_held: Option<(Usage, Option<f64>, Option<String>)>,
     /// Claude: `total_cost_usd` adds up over the whole process.
     claude_cost: f64,
+    /// Claude: uuid of the latest entry of the main conversation (sent as
+    /// the turn's `Checkpoint`).
+    claude_last: Option<String>,
+    /// Codex: Wren's copy of the chat for a new thread if `thread/revert` fails.
+    revert_fallback: Option<Vec<Value>>,
 }
 
 impl Parser {
@@ -598,7 +603,17 @@ impl Parser {
             claude_running: false,
             claude_held: None,
             claude_cost: 0.0,
+            claude_last: None,
+            revert_fallback: None,
         }
+    }
+
+    /// Claude: the turn is over; first tell the UI where it ends.
+    fn claude_turn_done(&mut self, out: &mut Vec<UiEvent>, usage: Usage, cost_usd: Option<f64>, error: Option<String>) {
+        if let Some(at) = self.claude_last.clone() {
+            out.push(UiEvent::Checkpoint { at });
+        }
+        out.push(UiEvent::TurnDone { usage, cost_usd, error });
     }
 
     /// Auto / Full never wait for the user: approval requests are refused at once.
@@ -763,6 +778,7 @@ impl Parser {
                 }
             }
             "assistant" => {
+                self.note_claude_entry(v);
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     match block["type"].as_str().unwrap_or_default() {
                         "text" => out.push(UiEvent::TextEnd {
@@ -777,6 +793,7 @@ impl Parser {
                 }
             }
             "user" => {
+                self.note_claude_entry(v);
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     if block["type"] == "tool_result" {
                         out.push(UiEvent::ToolResult {
@@ -803,7 +820,7 @@ impl Parser {
                     Some("idle") if self.claude_running => {
                         self.claude_running = false;
                         let (usage, cost_usd, error) = self.claude_held.take().unwrap_or_default();
-                        out.push(UiEvent::TurnDone { usage, cost_usd, error });
+                        self.claude_turn_done(&mut out, usage, cost_usd, error);
                     }
                     _ => {}
                 }
@@ -834,12 +851,21 @@ impl Parser {
                     }
                     held.2 = error;
                 } else {
-                    out.push(UiEvent::TurnDone { usage, cost_usd, error });
+                    self.claude_turn_done(&mut out, usage, cost_usd, error);
                 }
             }
             _ => {}
         }
         out
+    }
+
+    /// An entry of Claude's saved conversation (sub-agents' own messages live elsewhere).
+    fn note_claude_entry(&mut self, v: &Value) {
+        if let Some(u) = v["uuid"].as_str()
+            && v["parent_tool_use_id"].is_null()
+        {
+            self.claude_last = Some(u.to_string());
+        }
     }
 
     // ---------------- Codex CLI (app-server, JSON-RPC) ----------------
@@ -870,6 +896,16 @@ impl Parser {
                             session_id: tid.to_string(),
                             model: v["result"]["model"].as_str().map(String::from),
                         });
+                        // An earlier message was edited: cut the thread back first.
+                        let revert = self.link.lock().ok().and_then(|mut l| l.revert.take());
+                        if let Some((turn, fallback)) = revert {
+                            self.revert_fallback = Some(fallback);
+                            self.replies.push(format!(
+                                "{}\n",
+                                json!({"jsonrpc": "2.0", "id": "revert", "method": "thread/revert", "params": {"threadId": tid, "beforeTurnId": turn}})
+                            ));
+                            return out;
+                        }
                         // A private thread starts empty: first give it Wren's copy of
                         // the conversation, then send the waiting messages.
                         let inject = self.link.lock().ok().and_then(|mut l| l.inject.take()).filter(|i| !i.is_empty());
@@ -881,11 +917,41 @@ impl Parser {
                             None => self.codex_ready(tid),
                         }
                     } else if let Some(start) = self.fallback_start.take() {
-                        // The old conversation couldn't be reopened: start a new one.
+                        // The old conversation couldn't be reopened: start a new one
+                        // (after an edit it gets the chat before the edited message).
+                        if let Ok(mut l) = self.link.lock()
+                            && let Some((_, fallback)) = l.revert.take()
+                        {
+                            l.inject = Some(fallback);
+                        }
                         self.replies.push(start);
                         out.push(UiEvent::Notice { text: "Codex couldn't reopen the earlier conversation, so a new one was started.".into() });
                     } else {
                         out.push(UiEvent::Error { message: rpc_error(v, "Codex could not start a conversation.") });
+                    }
+                } else if id == "revert" {
+                    let fallback = self.revert_fallback.take().unwrap_or_default();
+                    let start = self.fallback_start.take();
+                    match (v["error"].is_null(), start) {
+                        (true, _) => {
+                            let tid = self.session_id.lock().ok().and_then(|s| s.clone()).unwrap_or_default();
+                            self.codex_ready(&tid);
+                        }
+                        // Start a new thread that gets Wren's copy of the chat before the edited message.
+                        (false, Some(start)) => {
+                            if let Ok(mut l) = self.link.lock() {
+                                l.inject = Some(fallback);
+                            }
+                            self.replies.push(start);
+                            out.push(UiEvent::Notice {
+                                text: format!("Codex couldn't go back to before your edited message ({}), so a new conversation was started with the chat before it.", rpc_error(v, "unknown error")),
+                            });
+                        }
+                        (false, None) => {
+                            out.push(UiEvent::Notice { text: format!("Codex couldn't go back to before your edited message ({}).", rpc_error(v, "unknown error")) });
+                            let tid = self.session_id.lock().ok().and_then(|s| s.clone()).unwrap_or_default();
+                            self.codex_ready(&tid);
+                        }
                     }
                 } else if id == "inject" {
                     if !v["error"].is_null() {
@@ -965,6 +1031,11 @@ impl Parser {
             (Some(m), false) => {
                 let p = &v["params"];
                 match m {
+                    "turn/started" => {
+                        if let Some(id) = p["turn"]["id"].as_str() {
+                            out.push(UiEvent::Checkpoint { at: id.to_string() });
+                        }
+                    }
                     "item/agentMessage/delta" => {
                         if let Some(t) = p["delta"].as_str() {
                             out.push(UiEvent::TextDelta { text: t.to_string() });
@@ -1666,6 +1737,51 @@ mod tests {
         let items = codex_history_items(&[t("user", "old"), t("user", &big), t("assistant", &big), t("user", "new")]);
         assert_eq!(items.len(), 2);
         assert_eq!(items[1]["content"][0]["text"], "new");
+    }
+
+    #[test]
+    fn claude_turn_reports_its_checkpoint() {
+        let (mut p, _) = parser(Provider::Claude);
+        p.parse(r#"{"type":"assistant","uuid":"a-1","parent_tool_use_id":null,"message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#);
+        p.parse(r#"{"type":"user","uuid":"u-1","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","content":"hi"}]}}"#);
+        p.parse(r#"{"type":"assistant","uuid":"a-2","message":{"content":[{"type":"text","text":"done"}]}}"#);
+        // A sub-agent's message is saved elsewhere: not a point to resume at.
+        p.parse(r#"{"type":"assistant","uuid":"sub-1","parent_tool_use_id":"toolu_1","message":{"content":[]}}"#);
+        let ev = p.parse(r#"{"type":"result","is_error":false,"uuid":"r-1","usage":{}}"#);
+        assert_eq!(ev[0], UiEvent::Checkpoint { at: "a-2".into() });
+        assert!(matches!(ev[1], UiEvent::TurnDone { .. }));
+    }
+
+    #[test]
+    fn codex_edit_reverts_the_thread_first() {
+        let link = crate::link::new_link(false);
+        link.lock().unwrap().revert = Some(("turn-2".into(), vec![json!({"type": "message"})]));
+        link.lock().unwrap().queued.push(("edited".into(), vec![]));
+        let start = "START\n".to_string();
+        let mut p = Parser::new(Provider::Codex, Arc::new(Mutex::new(None)), link.clone(), Some(start.clone()));
+        p.parse(r#"{"id":"thread","result":{"thread":{"id":"t-1"},"model":"m"}}"#);
+        let r = p.take_replies();
+        assert!(r.len() == 1 && r[0].contains("thread/revert") && r[0].contains("\"beforeTurnId\":\"turn-2\""), "{r:?}");
+        assert!(!link.lock().unwrap().ready, "the edited message waits for the revert");
+        assert!(p.parse(r#"{"id":"revert","result":{"thread":{"id":"t-1"}}}"#).is_empty());
+        let r = p.take_replies();
+        assert!(r.len() == 1 && r[0].contains("turn/start") && r[0].contains("edited"));
+        let ev = p.parse(r#"{"method":"turn/started","params":{"turn":{"id":"turn-9"}}}"#);
+        assert_eq!(ev, vec![UiEvent::Checkpoint { at: "turn-9".into() }]);
+
+        // Reverting fails: a new thread gets the chat before the edited message.
+        let link = crate::link::new_link(false);
+        link.lock().unwrap().revert = Some(("turn-2".into(), vec![json!({"type": "message", "role": "user"})]));
+        link.lock().unwrap().queued.push(("edited".into(), vec![]));
+        let mut p = Parser::new(Provider::Codex, Arc::new(Mutex::new(None)), link.clone(), Some(start.clone()));
+        p.parse(r#"{"id":"thread","result":{"thread":{"id":"t-1"},"model":"m"}}"#);
+        p.take_replies();
+        let ev = p.parse(r#"{"id":"revert","error":{"code":-1,"message":"not paginated"}}"#);
+        assert!(matches!(&ev[0], UiEvent::Notice { text } if text.contains("not paginated")));
+        assert_eq!(p.take_replies(), vec![start]);
+        p.parse(r#"{"id":"thread","result":{"thread":{"id":"t-2"},"model":"m"}}"#);
+        let r = p.take_replies();
+        assert!(r.len() == 1 && r[0].contains("thread/inject_items") && r[0].contains("t-2"), "{r:?}");
     }
 
     #[test]

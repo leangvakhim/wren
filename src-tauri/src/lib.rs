@@ -430,6 +430,13 @@ fn new_conversation(state: State<'_, Manager>, pane_id: String) -> Result<(), St
     state.new_conversation(&pane_id)
 }
 
+/// An earlier message was edited: cut the CLI's saved conversation back to
+/// `at` (a checkpoint the pane received) before the edited message is sent.
+#[tauri::command]
+fn rewind_pane(state: State<'_, Manager>, pane_id: String, at: String) -> Result<(), String> {
+    state.rewind(&pane_id, at)
+}
+
 #[tauri::command]
 fn stop_pane(state: State<'_, Manager>, pane_id: String) -> Result<(), String> {
     state.stop(&pane_id)
@@ -794,6 +801,7 @@ pub fn run() {
             rename_conversation,
             usage_records,
             new_conversation,
+            rewind_pane,
             stop_pane,
             pause_pane,
             close_pane,

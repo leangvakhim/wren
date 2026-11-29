@@ -49,6 +49,7 @@
     "allow-rename-conversation",
     "allow-usage-records",
     "allow-new-conversation",
+    "allow-rewind-pane",
     "allow-stop-pane",
     "allow-pause-pane",
     "allow-close-pane",

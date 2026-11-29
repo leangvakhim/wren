@@ -24,6 +24,9 @@ const COPY_ICON =
 export const CHECK_ICON =
   '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 const COPY_BUTTON = `<button type="button" class="copybtn" aria-label="Copy" title="Copy">${COPY_ICON}</button>`;
+/** Pencil, for Edit on the messages you sent. */
+export const EDIT_ICON =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
 export { COPY_ICON };
 
 /** Put text on the clipboard (with a fallback for webviews without the async API). */

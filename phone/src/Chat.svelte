@@ -130,6 +130,54 @@
       if (copiedAnswer === m.id) copiedAnswer = null;
     }, 1500);
   }
+  /** Copy under your own messages. */
+  async function copyMine(m: PhoneMsg) {
+    if (!(await copyText(m.text))) return;
+    copiedAnswer = m.id;
+    setTimeout(() => {
+      if (copiedAnswer === m.id) copiedAnswer = null;
+    }, 1500);
+  }
+
+  // ---- Edit one of your messages (the computer stops the task, removes what came after, and sends it again) ----
+  let editingId = $state<number | null>(null);
+  let editText = $state('');
+  let keepFiles = $state(true);
+  let editConfirm = $state(false);
+  let editing = $state(false);
+
+  function startEdit(m: PhoneMsg) {
+    editingId = m.id;
+    editText = m.text;
+    keepFiles = true;
+    editConfirm = false;
+  }
+
+  const laterTurns = (id: number) => {
+    const k = messages.findIndex((x) => x.id === id);
+    return k < 0 ? 0 : messages.slice(k + 1).filter((x) => x.role === 'user').length;
+  };
+
+  async function sendEdit(m: PhoneMsg) {
+    const text = editText.trim();
+    if ((!text && !(keepFiles && m.files?.length)) || editing) return;
+    if (!editConfirm && laterTurns(m.id) > 0) {
+      editConfirm = true;
+      return;
+    }
+    editing = true;
+    error = '';
+    try {
+      await request({ op: 'edit', slot, msg: m.id, text, keepFiles });
+      editingId = null;
+      atBottom = true;
+    } catch (e) {
+      error = (e as Error).message;
+    } finally {
+      editing = false;
+    }
+  }
+
   /** While the pane works, its last answer may still be streaming. */
   const lastMsg = $derived(messages[messages.length - 1]);
 
@@ -310,11 +358,32 @@
     </div>
   {:else}
     {@const m = it.m}
-    {#if m.role === 'user'}
+    {#if m.role === 'user' && editingId === m.id}
+      {@const later = laterTurns(m.id)}
+      <div class="editbox">
+        <textarea rows="3" bind:value={editText} use:grow aria-label="Edit your message"></textarea>
+        {#if m.files?.length}
+          <label class="keep"><input type="checkbox" bind:checked={keepFiles} /> Keep {m.files.length === 1 ? 'the attached file' : `the ${m.files.length} attached files`}</label>
+        {/if}
+        {#if editConfirm}
+          <p class="editwarn">This removes {later === 1 ? 'your later message and its answer' : `your ${later} later messages and their answers`}. Files the AI changed stay as they are.</p>
+        {/if}
+        {#if meta?.busy}<p class="edithint">Sending stops the current task.</p>{/if}
+        <div class="editbar">
+          <button class="ghost" onclick={() => (editingId = null)}>Cancel</button>
+          <button class="primary" disabled={editing || (!editText.trim() && !(keepFiles && m.files?.length))} onclick={() => sendEdit(m)}>{editConfirm ? 'Remove and send' : 'Send'}</button>
+        </div>
+      </div>
+    {:else if m.role === 'user'}
       {#if m.files?.length}
         <div class="ufiles">{#each m.files as f, i (i)}<span class="fchip sent">{f.kind === 'image' ? '🖼 ' : ''}{f.name}</span>{/each}</div>
       {/if}
       {#if m.text}<div class="msg user">{m.text}</div>{/if}
+      <div class="uactions">
+        {#if m.edited}<small>Edited</small>{/if}
+        {#if m.text}<button class="anscopy" onclick={() => copyMine(m)} aria-label="Copy message">{copiedAnswer === m.id ? '✓ Copied' : '⧉ Copy'}</button>{/if}
+        {#if m.editable}<button class="anscopy" onclick={() => startEdit(m)} aria-label="Edit message">✎ Edit</button>{/if}
+      </div>
     {:else if m.role === 'assistant'}
       <div class="msg assistant md">{@html renderMarkdown(m.text)}</div>
       {#if m.text.trim() && !(meta?.busy && m === lastMsg)}

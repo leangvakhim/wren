@@ -54,6 +54,10 @@ export interface PaneRemote {
   isEmpty(): boolean;
   opened(): Promise<void>;
   send(text: string, files: SentFile[]): Promise<void>;
+  /** Edit your message `msgId` and send it again (stops a running task). */
+  edit(msgId: number, text: string, keepFiles: boolean): Promise<void>;
+  /** Whether a message can be edited. */
+  editable(m: Msg): boolean;
   stop(): Promise<void>;
   /** Pause (true) / Resume (false) the task. */
   pause(paused: boolean): Promise<void>;
@@ -111,7 +115,7 @@ const BATCH = 250_000;
 
 const cut = (s: string | undefined, n: number) => (s === undefined ? undefined : s.length > n ? s.slice(0, n) + '\n… (shortened on the phone)' : s);
 
-function toPhone(m: Msg): PhoneMsg {
+function toPhone(m: Msg, editable: (m: Msg) => boolean): PhoneMsg {
   const files = (m.files ?? (m.images ?? []).map((p) => ({ path: p, name: p.split(/[\\/]/).pop() ?? 'image', size: 0, kind: 'image' as const }))).map((f) => ({
     name: f.name,
     size: f.size,
@@ -122,7 +126,8 @@ function toPhone(m: Msg): PhoneMsg {
   if (m.result !== undefined) out.result = cut(m.result, MAX_TOOL);
   if (m.isError) out.isError = true;
   if (files.length) out.files = files;
-  for (const k of ['durationMs', 'step', 'tool', 'approvalState', 'autoBy', 'allowSession', 'questions', 'answers', 'questionState'] as const) {
+  if (m.role === 'user' && editable(m) && m.text.length <= MAX_TEXT) out.editable = true;
+  for (const k of ['durationMs', 'edited', 'step', 'tool', 'approvalState', 'autoBy', 'allowSession', 'questions', 'answers', 'questionState'] as const) {
     if (m[k] !== undefined) (out as unknown as Record<string, unknown>)[k] = $state.snapshot(m[k]);
   }
   return out;
@@ -153,7 +158,7 @@ function sendPane(conn: number, c: Conn, slot: number, reset = false) {
     .messages()
     .filter((m) => m.role !== 'details')
     .slice(-MAX_MSGS)
-    .map(toPhone);
+    .map((m) => toPhone(m, h.editable));
   const upd: PhoneMsg[] = [];
   for (const m of msgs) {
     const j = JSON.stringify(m);
@@ -262,6 +267,8 @@ async function run(conn: number, c: Conn, r: PhoneRequest): Promise<unknown> {
       return pane(r.slot).send(String(r.text ?? ''), asSent(r.files));
     case 'stop':
       return pane(r.slot).stop();
+    case 'edit':
+      return pane(r.slot).edit(Number(r.msg), String(r.text ?? ''), !!r.keepFiles);
     case 'pause':
       return pane(r.slot).pause(!!r.paused);
     case 'approve':

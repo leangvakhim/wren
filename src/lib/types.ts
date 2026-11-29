@@ -202,6 +202,7 @@ export type UiEvent =
   | { kind: 'tool_use'; name: string; summary: string }
   | { kind: 'tool_result'; output: string; is_error: boolean }
   | { kind: 'turn_started' }
+  | { kind: 'checkpoint'; at: string }
   | { kind: 'turn_done'; usage: Usage; cost_usd: number | null; error: string | null }
   | { kind: 'error'; message: string }
   | { kind: 'log'; line: string }
@@ -224,6 +225,14 @@ export interface Msg {
   images?: string[];
   /** User messages: how long the AI worked on this turn (ms), for "Worked for 3m 33s". */
   durationMs?: number;
+  /** User messages: where the CLI's saved conversation stands for this turn
+   *  (`checkpoint` event), the CLI session and AI it belongs to. Editing an
+   *  earlier message goes back there. */
+  cp?: string;
+  cpSid?: string;
+  cpProvider?: Provider;
+  /** User messages: changed with Edit (shown as "Edited"). */
+  edited?: boolean;
   /** Info notes about the work in progress (e.g. a permission change during a task): shown in the turn's steps. */
   step?: boolean;
   /** Approval cards: the CLI's request id, the tool, and what happened. */

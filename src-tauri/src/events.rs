@@ -130,6 +130,11 @@ pub enum UiEvent {
     /// The CLI started working without a message from Wren (Claude Code
     /// after a background command or sub-agent finished).
     TurnStarted,
+    /// Where the CLI's saved conversation stands for the current turn, so an
+    /// earlier message can be edited later (`Manager::rewind`). Claude Code:
+    /// the uuid of the turn's last entry (resume there to drop what follows).
+    /// Codex: the turn's id (revert before it to drop it and what follows).
+    Checkpoint { at: String },
     /// A turn finished. `cost_usd` is only filled when the CLI reports it
     /// (Claude Code); it is an API-price estimate on subscription plans.
     TurnDone {

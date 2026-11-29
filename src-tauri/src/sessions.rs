@@ -87,7 +87,11 @@ struct Session {
     /// Where the AI's browser tool saves screenshots.
     browser_dir: Option<String>,
     /// Private Codex: the conversation so far, for the next process's new thread.
+    /// After an edit (Codex): the chat before the edited message.
     history: Vec<HistoryTurn>,
+    /// An earlier message was edited: where the next process cuts the saved
+    /// conversation (see `UiEvent::Checkpoint`). Used once.
+    rewind: Option<String>,
 }
 
 impl Session {
@@ -153,6 +157,7 @@ impl Manager {
                 attach_dir: self.attach_dir.lock().ok().and_then(|d| d.clone()),
                 browser_dir: self.browser_dir.lock().ok().and_then(|d| d.clone()),
                 history: vec![],
+                rewind: None,
             },
         );
         Ok(())
@@ -182,7 +187,8 @@ impl Manager {
 
     /// `history` = Wren's copy of the conversation before this message. Only
     /// used by a private Codex pane whose CLI has to start again (its new
-    /// thread doesn't know the earlier turns). `codex_private` = the setting
+    /// thread doesn't know the earlier turns), and by Codex after an edit if
+    /// its thread can't be cut back. `codex_private` = the setting
     /// right now; it applies when the CLI (re)starts.
     pub fn send_with_history(
         &self,
@@ -371,6 +377,37 @@ impl Manager {
         Ok(())
     }
 
+    /// The user edited an earlier message: stop the CLI and cut its saved
+    /// conversation back so the edited message continues from there.
+    /// Claude Code: `at` = the checkpoint of the turn BEFORE the edited
+    /// message (`--resume-session-at`). Codex: `at` = the edited turn's
+    /// checkpoint (`thread/revert`); private Codex only restarts (its next
+    /// thread gets the `history` sent with the edited message). An error
+    /// means it can't be done (the caller starts again with a recap).
+    pub fn rewind(&self, pane_id: &str, at: String) -> Result<(), String> {
+        let mut map = self.sessions.lock().map_err(|e| e.to_string())?;
+        let s = map.get_mut(pane_id).ok_or("unknown pane")?;
+        let session = s.provider_session.lock().map_err(|e| e.to_string())?.clone().ok_or("This conversation has no saved copy in the AI yet.")?;
+        match s.cfg.provider {
+            Provider::Claude => {
+                let dir = s.env.as_ref().ok().and_then(|e| e.iter().find(|(k, _)| k == "CLAUDE_CONFIG_DIR")).map(|(_, v)| v.into());
+                let home = crate::handoff::cli_home(Provider::Claude, dir).ok_or("no Claude folder")?;
+                if !crate::handoff::claude_has_entry(&home, &session, &at) {
+                    return Err("Claude Code's saved conversation doesn't have that point any more.".into());
+                }
+            }
+            // `thread/revert` when the thread opens. Private Codex keeps nothing:
+            // its next thread gets Wren's copy of the chat before the edit.
+            Provider::Codex => {}
+            Provider::Antigravity => return Err("Antigravity can't go back in its conversation.".into()),
+        }
+        s.kill();
+        // Lines from the stopped process must not end the next turn.
+        s.generation.fetch_add(1, Ordering::SeqCst);
+        s.rewind = (!s.cfg.private_codex()).then_some(at);
+        Ok(())
+    }
+
     /// `\new`: forget the conversation and start fresh (same CLI, folder, permission).
     pub fn new_conversation(&self, pane_id: &str) -> Result<(), String> {
         let mut map = self.sessions.lock().map_err(|e| e.to_string())?;
@@ -443,6 +480,13 @@ fn spawn(s: &mut Session) -> Result<(), String> {
         s.cfg.effort.as_deref(),
         s.cfg.mode,
     ));
+    let rewind = s.rewind.take().filter(|_| resume.is_some());
+    if provider == Provider::Claude
+        && let Some(at) = &rewind
+    {
+        // Continue from that point; the later part of the conversation is dropped.
+        cmd.arg("--resume-session-at").arg(at);
+    }
     if provider == Provider::Claude
         && let Some(d) = &s.attach_dir
     {
@@ -502,6 +546,10 @@ fn spawn(s: &mut Session) -> Result<(), String> {
     let history = std::mem::take(&mut s.history);
     if private {
         s.link.lock().map_err(|e| e.to_string())?.inject = Some(codex_history_items(&history));
+    } else if provider == Provider::Codex
+        && let Some(turn) = rewind
+    {
+        s.link.lock().map_err(|e| e.to_string())?.revert = Some((turn, codex_history_items(&history)));
     }
     let fallback = (provider == Provider::Codex && resume.is_some() && !private)
         .then(|| format!("{}\n", codex_thread_request("thread/start", s.cfg.permission, &s.cfg.cwd, None, false)));
@@ -1589,6 +1637,142 @@ done
             }
             m.kill_all();
         });
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The checkpoints a pane received so far (test helper).
+    fn checkpoints(events: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| serde_json::from_str::<serde_json::Value>(e).ok())
+            .filter(|v| v["kind"] == "checkpoint")
+            .map(|v| v["at"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// The answers of finished turns (fake APIs answer "SEEN: <user texts>").
+    fn seen(events: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+        events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| serde_json::from_str::<serde_json::Value>(e).ok())
+            .filter(|v| v["kind"] == "text_end")
+            .filter_map(|v| v["full"].as_str().map(String::from))
+            .filter(|t| t.starts_with("SEEN:"))
+            .collect()
+    }
+
+    fn edit_cfg(provider: Provider, dir: &std::path::Path) -> PaneConfig {
+        PaneConfig {
+            provider,
+            cwd: dir.join("proj").to_string_lossy().to_string(),
+            permission: Permission::Full,
+            account_id: None,
+            model: (provider == Provider::Claude).then(|| "haiku".into()),
+            effort: None,
+            mode: None,
+            github_account_id: None,
+            ai_browser: false,
+            codex_private: false,
+        }
+    }
+
+    #[test]
+    /// Editing earlier messages with the real Claude Code against a fake API
+    /// (WREN_FAKE_EDIT_CLAUDE=<url> answering "SEEN: <user texts>", and a Bash
+    /// call for "TOOL"): each edit continues from the end of the turn before
+    /// it (also after a tool call), and a later restart keeps following the
+    /// edited branch.
+    fn real_claude_edit_rewinds() {
+        let Ok(api) = std::env::var("WREN_FAKE_EDIT_CLAUDE") else { return };
+        let dir = std::env::temp_dir().join(format!("wren-real-edit-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        let (events, channel) = collector();
+        let m = Manager::default();
+        let env = vec![
+            ("ANTHROPIC_BASE_URL".to_string(), api),
+            ("ANTHROPIC_API_KEY".to_string(), "sk-test".to_string()),
+            ("CLAUDE_CONFIG_DIR".to_string(), dir.join("cfg").to_string_lossy().to_string()),
+        ];
+        tauri::async_runtime::block_on(async {
+            m.open("p".into(), edit_cfg(Provider::Claude, &dir), Ok(env), channel).unwrap();
+            // Turn 2 runs a Bash command (the fake API asks for one on "TOOL").
+            for (i, t) in ["one", "two TOOL", "three"].iter().enumerate() {
+                m.send("p", t.to_string(), vec![]).unwrap();
+                wait_for(&events, "turn_done", i + 1);
+            }
+            let cps = checkpoints(&events);
+            assert_eq!(cps.len(), 3, "{cps:?}");
+            assert!(m.rewind("p", "not-a-point".into()).is_err(), "unknown points are refused before anything stops");
+            // Edit "three": go back to the end of turn 2 (after its command).
+            m.rewind("p", cps[1].clone()).unwrap();
+            m.send("p", "three EDITED".into(), vec![]).unwrap();
+            wait_for(&events, "turn_done", 4);
+            // Edit "two TOOL": go back to the end of turn 1.
+            m.rewind("p", cps[0].clone()).unwrap();
+            m.send("p", "two EDITED".into(), vec![]).unwrap();
+            wait_for(&events, "turn_done", 5);
+            m.stop("p").unwrap();
+            m.send("p", "four".into(), vec![]).unwrap();
+            wait_for(&events, "turn_done", 6);
+            m.kill_all();
+        });
+        assert_eq!(
+            seen(&events),
+            [
+                "SEEN: one",
+                "SEEN: one | two TOOL",
+                "SEEN: one | two TOOL | three",
+                "SEEN: one | two TOOL | three EDITED",
+                "SEEN: one | two EDITED",
+                "SEEN: one | two EDITED | four"
+            ]
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    /// Same with the real Codex (WREN_FAKE_EDIT_OPENAI=<base url ending in /v1>):
+    /// `thread/revert` drops turn 2 and later, and the next restart keeps it so.
+    fn real_codex_edit_reverts() {
+        let Ok(api) = std::env::var("WREN_FAKE_EDIT_OPENAI") else { return };
+        let dir = std::env::temp_dir().join(format!("wren-real-cxedit-{}", std::process::id()));
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(dir.join("proj")).unwrap();
+        std::fs::write(
+            home.join("config.toml"),
+            format!("model = \"gpt-fake\"\nmodel_provider = \"fake\"\n[model_providers.fake]\nname = \"fake\"\nbase_url = \"{api}\"\nenv_key = \"FAKE_KEY\"\nwire_api = \"responses\"\n"),
+        )
+        .unwrap();
+        let env = Ok(vec![("CODEX_HOME".to_string(), home.to_string_lossy().to_string()), ("FAKE_KEY".to_string(), "x".to_string())]);
+        let (events, channel) = collector();
+        let m = Manager::default();
+        tauri::async_runtime::block_on(async {
+            m.open("p".into(), edit_cfg(Provider::Codex, &dir), env, channel).unwrap();
+            for (i, t) in ["one", "two", "three"].iter().enumerate() {
+                m.send("p", t.to_string(), vec![]).unwrap();
+                wait_for(&events, "turn_done", i + 1);
+            }
+            let cps = checkpoints(&events);
+            assert_eq!(cps.len(), 3, "{cps:?}");
+            // Edit "two": revert before turn 2.
+            m.rewind("p", cps[1].clone()).unwrap();
+            m.send_with_history("p", "two EDITED".into(), vec![], vec![HistoryTurn { role: "user".into(), text: "one".into() }], None).unwrap();
+            wait_for(&events, "turn_done", 4);
+            m.stop("p").unwrap();
+            m.send("p", "four".into(), vec![]).unwrap();
+            wait_for(&events, "turn_done", 5);
+            m.kill_all();
+        });
+        assert_eq!(
+            seen(&events),
+            ["SEEN: one", "SEEN: one | two", "SEEN: one | two | three", "SEEN: one | two EDITED", "SEEN: one | two EDITED | four"]
+        );
+        assert!(!events.lock().unwrap().iter().any(|e| e.contains("couldn't go back")), "the revert worked");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

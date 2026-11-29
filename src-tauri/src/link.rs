@@ -104,6 +104,10 @@ pub struct LinkState {
     /// Private Codex thread: Wren's copy of the conversation, given to the
     /// new thread before the waiting messages.
     pub inject: Option<Vec<serde_json::Value>>,
+    /// Codex, after the user edited an earlier message: the turn to revert
+    /// before (`thread/revert`) once the thread is open, and Wren's copy of
+    /// the chat before that message for a new thread if reverting fails.
+    pub revert: Option<(String, Vec<serde_json::Value>)>,
     /// Approval requests by Wren's id (shown on the cards).
     pub pending: HashMap<String, Pending>,
     /// Counter for JSON-RPC request ids Wren sends.

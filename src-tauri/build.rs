@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "rename_conversation",
     "usage_records",
     "new_conversation",
+    "rewind_pane",
     "stop_pane",
     "pause_pane",
     "close_pane",

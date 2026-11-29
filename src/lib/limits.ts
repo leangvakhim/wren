@@ -94,13 +94,15 @@ export const isRecapBubble = (text: string) => text.startsWith('(Recap');
  * A short recap of a conversation, to carry over to another AI.
  * `why`: 'limit' = the old AI ran out of usage, continue `lastRequest` now;
  * 'switch' = the user moved the conversation, the new AI just reads it.
+ * 'edit' = the user edited an earlier message and the same AI had to start
+ * again from the chat before it; `lastRequest` is the edited message.
  */
 export function buildRecap(
   messages: { role: string; text: string }[],
   lastRequest: string,
   fromLabel: string,
   maxChars = 8000,
-  why: 'limit' | 'switch' = 'limit',
+  why: 'limit' | 'switch' | 'edit' = 'limit',
 ): string {
   const lines: string[] = [];
   let used = 0;
@@ -119,7 +121,9 @@ export function buildRecap(
   const intro =
     why === 'limit'
       ? `I was working on this with ${fromLabel}, which has run out of usage. Here is the conversation so far:`
-      : `I was working on this with ${fromLabel} and have moved the conversation to you. Here is the conversation so far:`;
+      : why === 'edit'
+        ? `We were working on this together, but your session had to start again. Here is our conversation so far:`
+        : `I was working on this with ${fromLabel} and have moved the conversation to you. Here is the conversation so far:`;
   const outro =
     why === 'limit'
       ? ['Please continue from here. My latest request was:', lastRequest]

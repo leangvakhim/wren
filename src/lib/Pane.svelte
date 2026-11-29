@@ -16,7 +16,7 @@
   import { firstLine, notify, type NotifyKind } from './notify.svelte';
   import { buildRecap, formatWait, isLimitMessage, isRecapBubble, parseResetTime } from './limits';
   import FolderIcon from './FolderIcon.svelte';
-  import { CHECK_ICON, COPY_ICON, copyText, renderMarkdown } from './markdown';
+  import { CHECK_ICON, COPY_ICON, EDIT_ICON, copyText, renderMarkdown } from './markdown';
   import { accountLabel, accountsFor, bestAccountId, findAccount, isUsable } from './accounts.svelte';
   import { findGithub, github, githubLabel } from './github.svelte';
   import { paneChanged, pushToPhones, registerPane, remote, unregisterPane, type PaneRemote } from './remote.svelte';
@@ -539,6 +539,168 @@
     copiedTimer = setTimeout(() => (copiedAnswer = null), 2000);
   }
 
+  /** Copy under your own messages: the text exactly as you typed it. */
+  async function copyMine(m: Msg) {
+    if (!(await copyText(m.text))) {
+      push({ role: 'error', text: "Couldn't copy the message." });
+      return;
+    }
+    copiedAnswer = m.id;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copiedAnswer = null), 2000);
+  }
+
+  // ---- Edit a message you sent: everything after it goes, and the AI continues from there ----
+
+  /** Messages Wren wrote for you (recaps, "continue after the pause") can't be edited. */
+  const editable = (m: Msg) => m.role === 'user' && !isRecapBubble(m.text) && !m.text.startsWith('(Continue after the pause)');
+  let editingId = $state<number | null>(null);
+  let editText = $state('');
+  let editFiles = $state<SentFile[]>([]);
+  /** Asking "remove N later messages?" before sending the edit. */
+  let editConfirm = $state(false);
+  let editEl: HTMLTextAreaElement | undefined = $state();
+
+  function startEdit(m: Msg) {
+    editingId = m.id;
+    editText = m.text;
+    editFiles = sentFiles(m);
+    editConfirm = false;
+    tick().then(() => {
+      if (!editEl) return;
+      editEl.focus();
+      editEl.setSelectionRange(editText.length, editText.length);
+      sizeEdit();
+    });
+  }
+
+  function cancelEdit() {
+    editingId = null;
+    editConfirm = false;
+  }
+
+  function sizeEdit() {
+    if (!editEl) return;
+    const max = Math.max(120, Math.floor((paneEl?.clientHeight ?? 600) / 2));
+    editEl.style.height = 'auto';
+    editEl.style.height = `${Math.min(editEl.scrollHeight, max)}px`;
+    editEl.style.overflowY = editEl.scrollHeight > max ? 'auto' : 'hidden';
+  }
+
+  /** Your later messages that the edit removes (with their answers). */
+  const laterTurns = (id: number) => {
+    const k = messages.findIndex((x) => x.id === id);
+    return k < 0 ? 0 : messages.slice(k + 1).filter((x) => x.role === 'user').length;
+  };
+
+  function submitEdit(confirmed = false) {
+    const m = editingId === null ? undefined : byId(editingId);
+    if (!m) return cancelEdit();
+    const text = editText.trim();
+    if (!text && !editFiles.length) return;
+    // More than the edited turn would go: ask first.
+    if (!confirmed && laterTurns(m.id) > 0) {
+      editConfirm = true;
+      return;
+    }
+    const files = editFiles;
+    cancelEdit();
+    resendEdited(m, text, files);
+  }
+
+  function onEditKey(e: KeyboardEvent) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      submitEdit(editConfirm);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      cancelEdit();
+    }
+  }
+
+  /**
+   * Send an edited version of message `m`. Wren stops the task if one is
+   * running, removes `m` and everything after it, and the AI continues as if
+   * the edited text had been sent there:
+   * - Claude Code: its saved conversation goes back to the end of the turn
+   *   before (`--resume-session-at`); Codex: the thread is reverted before
+   *   that turn (`thread/revert`). Files the AI changed are NOT undone.
+   * - First message: a fresh conversation.
+   * - Antigravity, or no saved point: the AI starts again with a recap of
+   *   the chat before the edited message.
+   */
+  async function resendEdited(m: Msg, text: string, files: SentFile[]) {
+    const k = messages.findIndex((x) => x.id === m.id);
+    if (k < 0) return;
+    if (!config.cwd) return void push({ role: 'error', text: 'Choose a project folder for this pane first.' });
+    if (busy) {
+      // Stop quietly: the stopped turn is removed with the rest.
+      busy = false;
+      clearPause();
+      streamingId = null;
+      expireApprovals();
+      endTurn();
+      revertAfterRetry();
+      permissionChangedLive = false;
+    }
+    stopWaiting();
+    limitHit = false;
+    pendingLimit = null;
+    const prev = [...messages.slice(0, k)].reverse().find((x) => x.role === 'user');
+    const ai = appliedProvider;
+    let how: 'fresh' | 'rewind' | 'recap' = 'recap';
+    let why = '';
+    try {
+      if (config.accountId !== appliedAccount || config.provider !== ai) {
+        // The menus changed since the CLI started: it starts again on the new account / AI.
+        await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+        markApplied();
+        how = prev ? 'recap' : 'fresh';
+      } else if (!prev) {
+        await invoke('new_conversation', { paneId });
+        how = 'fresh';
+      } else {
+        // Claude goes back to the end of the turn before; Codex reverts the edited turn.
+        const point = ai === 'claude' ? prev : m;
+        const fits = ai !== 'antigravity' && !!point.cp && point.cpSid === sessionId && point.cpProvider === ai;
+        if (fits || (ai === 'codex' && privateCodex() && sessionId)) {
+          try {
+            await invoke('rewind_pane', { paneId, at: point.cp ?? '' });
+            how = 'rewind';
+          } catch (e) {
+            why = String(e);
+          }
+        }
+        if (how !== 'rewind') await invoke('new_conversation', { paneId });
+      }
+    } catch (e) {
+      push({ role: 'error', text: String(e) });
+      return;
+    }
+    if (how !== 'rewind') sessionId = null;
+    // The edited message and everything after it go.
+    for (const x of messages.slice(k)) {
+      delete openTurns[x.id];
+      delete expanded[x.id];
+      delete tall[x.id];
+    }
+    messages = messages.slice(0, k);
+    recapFrom = null;
+    autoContinued = false;
+    if (how === 'recap') {
+      const label = PROVIDERS[config.provider].label;
+      const note =
+        config.provider === 'antigravity'
+          ? `Antigravity can't go back in its own conversation, so Wren started it again with a recap of the chat before your edit.`
+          : `${label} couldn't go back to before this message${why ? ` (${why.replace(/\.$/, '')})` : ''}, so Wren started it again with a recap of the chat before your edit.`;
+      const recap = buildRecap(recapSource(), text, label, 8000, 'edit');
+      await sendText(recap, text, files, text, { note, edited: true });
+      return;
+    }
+    // A Codex thread that can't be cut back (or a private one) gets the chat before the edit.
+    await sendText(text, text, files, text, { edited: true, history: ai === 'codex' && how === 'rewind' });
+  }
+
   const verb = $derived.by(() => {
     if (paused) return 'Paused';
     if (waitingQuestion) return 'Waiting for your answer';
@@ -1002,6 +1164,16 @@
       case 'notice':
         push({ role: 'notice', text: ev.text });
         break;
+      case 'checkpoint': {
+        // Where this turn stands in the CLI's saved conversation (for Edit later).
+        const u = [...messages].reverse().find((m) => m.role === 'user');
+        if (u) {
+          u.cp = ev.at;
+          u.cpSid = sessionId ?? undefined;
+          u.cpProvider = appliedProvider;
+        }
+        return;
+      }
       case 'session_started':
         reportedModel = ev.model;
         sessionId = ev.session_id;
@@ -1220,6 +1392,7 @@
   }
 
   function resetView() {
+    cancelEdit();
     forgetConversation();
     recapFrom = null;
     folderMoved = null;
@@ -1342,6 +1515,7 @@
       const lastUser = [...(conv.messages ?? [])].reverse().find((m) => m.role === 'user');
       lastUserText = lastUser?.text ?? '';
       lastUserFiles = lastUser ? sentFiles(lastUser) : [];
+      cancelEdit();
       messages = (conv.messages ?? []).map(expireSaved);
       nextId = messages.reduce((mx, m) => Math.max(mx, m.id + 1), 0);
       totals = { ...emptyTotals(), ...(conv.totals ?? {}) };
@@ -1435,11 +1609,14 @@
     await sendText(text, text, files);
   }
 
-  /** Send `cliText` to the CLI; show `shownText` in the chat. `request` = what the user asked (re-sent by Continue / Allow & retry). */
-  async function sendText(cliText: string, shownText: string, files: SentFile[] = [], request = cliText) {
+  /**
+   * Send `cliText` to the CLI; show `shownText` in the chat. `request` = what the user asked (re-sent by Continue / Allow & retry).
+   * `opts.edited`: an edited message; `opts.note`: a notice shown under it; `opts.history`: send Wren's copy of the chat (Codex after an edit).
+   */
+  async function sendText(cliText: string, shownText: string, files: SentFile[] = [], request = cliText, opts: { edited?: boolean; note?: string; history?: boolean } = {}) {
     if (!convId) startConversation(shownText || files[0]?.name || 'Attachment');
     // A recap (cliText differs from what's shown) already carries the chat.
-    const history = privateCodex() && cliText === shownText ? codexHistory(request) : undefined;
+    const history = (privateCodex() || opts.history) && cliText === shownText ? codexHistory(request) : undefined;
     if (!isRecapBubble(shownText)) {
       lastUserText = request;
       lastUserFiles = files;
@@ -1447,7 +1624,8 @@
     pendingLimit = null;
     sawLimitEvent = false;
     longPause = false;
-    push({ role: 'user', text: shownText, files: files.length ? files : undefined });
+    push({ role: 'user', text: shownText, files: files.length ? files : undefined, edited: opts.edited || undefined });
+    if (opts.note) push({ role: 'notice', text: opts.note });
     turnStart = messages.length;
     turnSentAt = Date.now();
     persist();
@@ -1574,6 +1752,15 @@
       await submit(text, files);
     },
     stop: () => stop(),
+    async edit(id, text, keepFiles) {
+      const m = cardById(id);
+      if (!editable(m)) throw new Error("That message can't be edited.");
+      const files = keepFiles ? sentFiles(m) : [];
+      if (!text.trim() && !files.length) throw new Error('Type a message first.');
+      if (editingId === id) cancelEdit();
+      await resendEdited(m, text.trim(), files);
+    },
+    editable,
     async pause(want) {
       if (want && !busy) throw new Error('This pane is not working.');
       await setPaused(want);
@@ -1884,7 +2071,48 @@
     </div>
   </div>
 
-  {#snippet row(it: Item)}
+  {#snippet editBox(m: Msg)}
+  {@const later = laterTurns(m.id)}
+  <div class="editbox" role="group" aria-label="Edit your message">
+    {#if editFiles.length}
+      <div class="atts" aria-label="Attached files">
+        {#each editFiles as f, i (f.path)}
+          <div class="att">
+            {#if f.kind === 'image' && previews[f.path] && previews[f.path] !== 'missing'}
+              <span class="attimg"><img src={previews[f.path]} alt={f.name} /></span>
+            {:else}
+              <span class="fchip" title={f.name}>
+                <span class="ftag">{fileTag(f.name)}</span>
+                <span class="fmeta"><span class="fname">{f.name}</span><span class="fsize">{fmtSize(f.size)}</span></span>
+              </span>
+            {/if}
+            <button class="attx" onclick={() => editFiles.splice(i, 1)} aria-label={`Remove ${f.name}`} title="Remove">
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+    <label class="sr" for={`${paneId}-edit`}>Edit your message</label>
+    <textarea id={`${paneId}-edit`} bind:this={editEl} bind:value={editText} rows="2" oninput={sizeEdit} onkeydown={onEditKey}></textarea>
+    {#if editConfirm}
+      <div class="editwarn" role="alert">
+        This removes {later === 1 ? 'your later message' : `your ${later} later messages`} and {later === 1 ? 'its answer' : 'their answers'}. Files the AI changed stay as they are.
+      </div>
+    {/if}
+    <div class="editbar">
+      <span class="edithint">{busy ? 'Sending stops the current task. ' : ''}Enter sends · Esc cancels</span>
+      <button class="ghost" onclick={cancelEdit}>Cancel</button>
+      {#if editConfirm}
+        <button class="primary" onclick={() => submitEdit(true)}>Remove and send</button>
+      {:else}
+        <button class="primary" disabled={!editText.trim() && !editFiles.length} onclick={() => submitEdit()}>Send</button>
+      {/if}
+    </div>
+  </div>
+{/snippet}
+
+{#snippet row(it: Item)}
       {#if it.kind === 'group'}
         {@const open = openTurns[it.key] ?? it.live}
         <div class="steps" class:live={it.live}>
@@ -1938,7 +2166,9 @@
         </div>
       {:else}
         {@const m = it.m}
-        {#if m.role === 'user'}
+        {#if m.role === 'user' && editingId === m.id}
+          {@render editBox(m)}
+        {:else if m.role === 'user'}
           {#if sentFiles(m).length}
             <div class="uimgs">
               {#each sentFiles(m) as f (f.path)}
@@ -1963,6 +2193,20 @@
               <button class="more" aria-expanded={!!expanded[m.id]} onclick={() => (expanded[m.id] = !expanded[m.id])}>{expanded[m.id] ? 'Show less' : 'Show more'}</button>
             {/if}
           {/if}
+          <div class="useractions">
+            {#if m.edited}<span class="edited">Edited</span>{/if}
+            {#if m.text}
+              <button class="anscopy" class:copied={copiedAnswer === m.id} onclick={() => copyMine(m)} aria-label="Copy message" title="Copy message">
+                {@html copiedAnswer === m.id ? CHECK_ICON : COPY_ICON}
+                {#if copiedAnswer === m.id}<span>Copied</span>{/if}
+              </button>
+            {/if}
+            {#if editable(m)}
+              <button class="anscopy" onclick={() => startEdit(m)} aria-label="Edit message" title={busy ? 'Edit (sending stops the current task)' : 'Edit message'}>
+                {@html EDIT_ICON}
+              </button>
+            {/if}
+          </div>
         {:else if m.role === 'assistant'}
           <div class="msg assistant md">{@html renderMarkdown(m.text)}</div>
           {#if m.text.trim() && !(busy && m.id === streamingId)}
@@ -2243,6 +2487,13 @@
   .more { align-self: flex-end; margin-top: -4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; padding: 2px 4px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
   .more:hover { color: var(--text); }
   .answeractions { display: flex; margin-top: -6px; }
+  .useractions { align-self: flex-end; display: flex; align-items: center; gap: 2px; margin-top: -6px; }
+  .edited { font-size: 11.5px; color: var(--muted); margin-right: 4px; }
+  .editbox { align-self: flex-end; width: min(100%, 44rem); border: 1px solid var(--accent); border-radius: 14px; background: var(--bg); padding: 8px 8px 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+  .editbox textarea { min-height: 48px; }
+  .editbar { display: flex; align-items: center; gap: 6px; }
+  .edithint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .editwarn { font-size: 12.5px; color: var(--text); background: var(--surface-2); border-radius: 8px; padding: 6px 8px; }
   .anscopy {
     display: inline-flex; align-items: center; gap: 4px;
     min-width: 28px; min-height: 28px; padding: 0 6px; justify-content: center;
