@@ -5,6 +5,17 @@ for the version being released to the top of the GitHub release notes, and
 Wren shows it in the update window ("What's new"). Add a section before
 tagging a new version.
 
+## 0.2.5
+
+- **Jump to the end**: scroll up in a chat and a round ↓ button appears just
+  above the message box. Click it to go back to the end; while the AI is
+  still working, Wren then keeps following the new output until you scroll
+  up again.
+- **"New below" dot**: the button shows an amber dot when new output came in
+  below you (it pulses while the AI is working).
+- **On the phone too**: the phone page has the same button, and following
+  new output while you're at the end of a chat works again there.
+
 ## 0.2.4
 
 - **Copy your messages**: a copy icon under every message you sent puts

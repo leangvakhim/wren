@@ -2,6 +2,7 @@
   import { invoke, Channel } from '@tauri-apps/api/core';
   import { open } from '@tauri-apps/plugin-dialog';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
   import Logo from './Logo.svelte';
   import PeckingWren from './PeckingWren.svelte';
   import ModelPicker from './ModelPicker.svelte';
@@ -459,15 +460,71 @@
   let followTail = false;
   let turnEl: HTMLDivElement | undefined = $state();
 
+  /** Set by the ↓ button: keep following new output until you scroll up again. */
+  let pinned = false;
+  /** The ↓ button's smooth scroll is still moving (its scroll events aren't "you scrolling up"). */
+  let jumping = false;
+  let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTop = 0;
+  let lastHeight = 0;
+  /** You are scrolled up from the end of the chat: show the ↓ button. */
+  let awayFromEnd = $state(false);
+  /** Something new came in below while you were scrolled up. */
+  let unseen = $state(false);
+
+  const distanceToEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight;
+
+  /** Show or hide the ↓ button; `fromOutput` = called because the AI sent something. */
+  function updateJump(fromOutput = false) {
+    const el = listEl;
+    if (!el) return;
+    const away = distanceToEnd(el) > 100;
+    if (fromOutput && away && el.scrollHeight > lastHeight + 1) unseen = true;
+    if (!away) unseen = false;
+    lastHeight = el.scrollHeight;
+    awayFromEnd = away;
+  }
+
   function onListScroll() {
     if (!listEl) return;
-    const nearBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 40;
+    const nearBottom = distanceToEnd(listEl) < 40;
+    if (jumping && nearBottom) endJump();
+    if (!jumping && pinned && listEl.scrollTop < lastTop - 2) pinned = false;
+    lastTop = listEl.scrollTop;
     followTail = nearBottom && !!turnEl && turnEl.offsetHeight > viewH + 4;
+    updateJump(false);
   }
+
+  function endJump() {
+    jumping = false;
+    clearTimeout(jumpTimer);
+  }
+
+  /** The ↓ button: go to the end, then follow the output until you scroll up. */
+  function jumpToEnd() {
+    if (!listEl) return;
+    pinned = true;
+    jumping = true;
+    unseen = false;
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(endJump, 1500);
+    listEl.scrollTo({ top: listEl.scrollHeight, behavior: reduceMotion() ? 'auto' : 'smooth' });
+  }
+
+  /** Scrolling up with the wheel, a finger or the keys stops the ↓ button's scroll and the following. */
+  function userScrolls(e: Event) {
+    if (e instanceof WheelEvent && e.deltaY >= 0) return;
+    if (e instanceof KeyboardEvent && !['ArrowUp', 'PageUp', 'Home'].includes(e.key)) return;
+    endJump();
+    pinned = false;
+  }
+
+  const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /** After sending: your message rolls up to the top; the progress and the answer come in under it. */
   function scrollToTurn() {
     followTail = false;
+    pinned = false;
     tick().then(() => {
       if (listEl && turnEl) listEl.scrollTo({ top: turnEl.offsetTop - 8, behavior: 'smooth' });
     });
@@ -508,6 +565,7 @@
     const ro = new ResizeObserver(() => {
       viewH = Math.max(0, el.clientHeight - 24);
       autosize();
+      updateJump(false);
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -1124,9 +1182,12 @@
 
   function scrollToEnd(force = false) {
     if (!listEl) return;
-    if (force || followTail) {
+    if (jumping) {
+      tick().then(() => listEl && listEl.scrollTo({ top: listEl.scrollHeight, behavior: reduceMotion() ? 'auto' : 'smooth' }));
+    } else if (force || followTail || pinned) {
       tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
     }
+    tick().then(() => updateJump(true));
   }
 
   function handle(ev: UiEvent) {
@@ -1885,6 +1946,7 @@
     clearInterval(nowTimer);
     clearInterval(tickTimer);
     clearTimeout(pauseReminder);
+    clearTimeout(jumpTimer);
     stopWaiting();
     invoke('close_pane', { paneId }).catch(() => {});
   });
@@ -2052,7 +2114,8 @@
   <div class="body" bind:this={bodyEl}>
   <div class="chat">
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="messages" bind:this={listEl} onclick={blockLinks} onscroll={onListScroll}>
+  <div class="scrollwrap">
+  <div class="messages" bind:this={listEl} onclick={blockLinks} onscroll={onListScroll} onwheel={userScrolls} ontouchmove={userScrolls} onkeydown={userScrolls}>
     {#if messages.length === 0}
       <div class="empty">
         <Logo size={56} color="var(--muted)" hole="var(--surface)" />
@@ -2069,6 +2132,19 @@
       </div>
     {/if}
     </div>
+  </div>
+  {#if awayFromEnd}
+    <button
+      class="jumpend"
+      transition:fade={{ duration: 120 }}
+      onclick={jumpToEnd}
+      title={busy ? 'Scroll to the latest output' : unseen ? 'New below · scroll to the end' : 'Scroll to the end'}
+      aria-label={busy || unseen ? 'Scroll to the end, new output below' : 'Scroll to the end'}
+    >
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
+      {#if busy || unseen}<span class="jumpdot" class:live={busy}></span>{/if}
+    </button>
+  {/if}
   </div>
 
   {#snippet editBox(m: Msg)}
@@ -2471,6 +2547,23 @@
   .vtext { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   .vtext b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vtext small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .scrollwrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .jumpend {
+    position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 3;
+    width: 34px; height: 34px; border-radius: 50%; padding: 0;
+    display: grid; place-items: center;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.14); cursor: pointer;
+  }
+  .jumpend:hover { background: var(--surface-2); }
+  .jumpend:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .jumpdot {
+    position: absolute; top: 1px; right: 1px; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--surface);
+  }
+  .jumpdot.live { animation: jumppulse 1.4s ease-in-out infinite; }
+  @keyframes jumppulse { 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .jumpdot.live { animation: none; } }
   .messages {
     position: relative;
     flex: 1;

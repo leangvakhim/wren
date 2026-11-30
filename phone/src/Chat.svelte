@@ -45,18 +45,45 @@
     return BIRD_WORDS[Math.floor(s / 3) % BIRD_WORDS.length];
   });
 
-  // Follow new output while you're at the bottom.
-  let listEl: HTMLDivElement | undefined = $state();
+  // Follow new output while you're at the bottom. The whole page scrolls (sticky header and message box).
   let atBottom = true;
+  /** You scrolled up: show the ↓ button. */
+  let awayFromEnd = $state(false);
+  /** Something new came in below while you were scrolled up. */
+  let unseen = $state(false);
+  /** The ↓ button's smooth scroll is still moving. */
+  let jumping = false;
+  let jumpTimer: ReturnType<typeof setTimeout> | undefined;
+  onDestroy(() => clearTimeout(jumpTimer));
+  const page = () => document.scrollingElement ?? document.documentElement;
+  const toEnd = () => page().scrollHeight - window.scrollY - window.innerHeight;
+  const smooth = () => !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   function onScroll() {
-    if (!listEl) return;
-    atBottom = listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 80;
+    const near = toEnd() < 80;
+    if (jumping && near) jumping = false;
+    if (!jumping) atBottom = near;
+    awayFromEnd = toEnd() > 100;
+    if (!awayFromEnd) unseen = false;
   }
   $effect(() => {
     void messages.length;
     void messages.at(-1)?.text.length;
-    if (atBottom) tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
+    if (atBottom) {
+      tick().then(() => window.scrollTo({ top: page().scrollHeight, behavior: jumping && smooth() ? 'smooth' : 'auto' }));
+    } else {
+      unseen = true;
+      tick().then(onScroll);
+    }
   });
+  /** The ↓ button: go to the end and follow new output again. */
+  function jumpToEnd() {
+    atBottom = true;
+    jumping = true;
+    unseen = false;
+    clearTimeout(jumpTimer);
+    jumpTimer = setTimeout(() => (jumping = false), 1500);
+    window.scrollTo({ top: page().scrollHeight, behavior: smooth() ? 'smooth' : 'auto' });
+  }
 
   async function act(r: Parameters<typeof request>[0]) {
     error = '';
@@ -267,7 +294,7 @@
   {/if}
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="messages" bind:this={listEl} onscroll={onScroll} onclick={onClick}>
+  <div class="messages" onclick={onClick}>
     {#if !messages.length}
       <p class="muted center-text">Ask {label} anything about {folderOf(meta.cwd) || 'your project'}.</p>
     {/if}
@@ -279,6 +306,12 @@
   {#if error}<p class="err pad" role="alert">{error}</p>{/if}
 
   <footer class="composer">
+    {#if awayFromEnd}
+      <button class="jumpend" onclick={jumpToEnd} aria-label={meta.busy || unseen ? 'Scroll to the end, new output below' : 'Scroll to the end'}>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M19 12l-7 7-7-7" /></svg>
+        {#if meta.busy || unseen}<span class="jumpdot" class:live={meta.busy}></span>{/if}
+      </button>
+    {/if}
     {#if files.length}
       <div class="atts">
         {#each files as f, i (i)}
@@ -448,3 +481,5 @@
     onsubmit={(a) => act({ op: 'answer', slot, msg: m.id, answers: a })}
   />
 {/snippet}
+
+<svelte:window onscroll={onScroll} onresize={onScroll} />
