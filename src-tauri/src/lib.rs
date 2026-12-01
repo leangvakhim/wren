@@ -1,6 +1,7 @@
 mod accounts;
 mod attachments;
 mod browser;
+mod designs;
 mod events;
 mod folders;
 mod github;
@@ -259,6 +260,62 @@ async fn add_own_icon(app: tauri::AppHandle, path: String) -> Result<icons::OwnI
 #[tauri::command]
 async fn remove_own_icon(app: tauri::AppHandle, id: String) -> Result<(), String> {
     icons::remove_own(&app.path().app_data_dir().map_err(|e| e.to_string())?, &id)
+}
+
+/// Design mode: keep a version of every design in <cwd>/designs changed
+/// since `since` (ms). Returns the designs that got a new version.
+#[tauri::command]
+async fn design_snapshot(cwd: String, since: u64) -> Vec<designs::Snap> {
+    designs::snapshot(&cwd, since)
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesignVersionView {
+    n: u32,
+    url: String,
+    at: u64,
+}
+
+/// A design as the browser panel shows it (versions as panel addresses).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesignView {
+    name: String,
+    /// The design file's address (None if it was deleted).
+    current: Option<String>,
+    versions: Vec<DesignVersionView>,
+    /// The version the panel shows (None = the design itself).
+    shown: Option<u32>,
+    edited: bool,
+}
+
+/// The versions of the design at panel address `url` (None: not a design).
+#[tauri::command]
+async fn design_info(visuals: State<'_, browser::Visuals>, url: String) -> Result<Option<DesignView>, String> {
+    let Some(file) = visuals.file_for(&url) else { return Ok(None) };
+    let Some(info) = designs::info(&file) else { return Ok(None) };
+    let address = |p: &std::path::Path| p.strip_prefix(&info.designs).map(|r| r.to_path_buf()).map_err(|_| "Bad path".to_string());
+    let current = match &info.current {
+        Some(c) => Some(visuals.url_in(info.designs.clone(), &address(c)?).await?),
+        None => None,
+    };
+    let mut versions = Vec::new();
+    for v in &info.versions {
+        versions.push(DesignVersionView { n: v.n, url: visuals.url_in(info.designs.clone(), &address(&v.path)?).await?, at: v.at });
+    }
+    Ok(Some(DesignView { name: info.name, current, versions, shown: info.shown, edited: info.edited }))
+}
+
+/// Make the version at panel address `url` the design again. Returns the
+/// design's address.
+#[tauri::command]
+async fn design_restore(visuals: State<'_, browser::Visuals>, url: String) -> Result<String, String> {
+    let file = visuals.file_for(&url).ok_or("This isn't a saved version of a design.")?;
+    let target = designs::restore(&file)?;
+    let root = target.parent().ok_or("Bad path")?.to_path_buf();
+    let name = std::path::PathBuf::from(target.file_name().ok_or("Bad path")?);
+    visuals.url_in(root, &name).await
 }
 
 /// Pages in <cwd>/visuals changed since `since` (ms), newest first.
@@ -786,6 +843,9 @@ pub fn run() {
             open_external,
             visual_url,
             recent_visuals,
+            design_snapshot,
+            design_info,
+            design_restore,
             answer_approval,
             answer_question,
             carry_session,

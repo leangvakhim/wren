@@ -26,6 +26,8 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, Url, WebviewU
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
+use crate::designs;
+
 /// The folder (inside the project) where Visualize mode saves its pages.
 pub const VISUALS_DIR: &str = "visuals";
 /// Largest file the visuals server sends.
@@ -154,9 +156,15 @@ impl Visuals {
     }
 
     /// The address of a page inside the project folder `cwd`. `path` may be
-    /// relative to `cwd`. Only .html/.htm/.svg files inside `cwd` are allowed.
+    /// relative to `cwd`. Only pages (.html/.htm/.svg, and React designs
+    /// .jsx/.tsx) inside `cwd` are allowed.
     pub async fn url_for(&self, cwd: &str, path: &str) -> Result<String, String> {
         let (root, rel) = page_in_project(cwd, path)?;
+        self.url_in(root, &rel).await
+    }
+
+    /// The address of `rel` (a path inside `root`), serving `root`.
+    pub async fn url_in(&self, root: PathBuf, rel: &Path) -> Result<String, String> {
         let port = self.start().await?;
         let token = {
             let mut roots = self.roots.lock().map_err(|e| e.to_string())?;
@@ -185,8 +193,8 @@ pub fn page_in_project(cwd: &str, path: &str) -> Result<(PathBuf, PathBuf), Stri
         return Err("Only pages inside this pane's project folder can be opened.".into());
     }
     let ext = full.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if !matches!(ext.as_str(), "html" | "htm" | "svg") || !full.is_file() {
-        return Err("Only .html and .svg pages can be opened in Wren's browser.".into());
+    if !matches!(ext.as_str(), "html" | "htm" | "svg" | "jsx" | "tsx") || !full.is_file() {
+        return Err("Only .html and .svg pages (and React designs, .jsx/.tsx) can be opened in Wren's browser.".into());
     }
     let root = full.parent().ok_or("Bad path")?.to_path_buf();
     let name = PathBuf::from(full.file_name().ok_or("Bad path")?);
@@ -226,6 +234,8 @@ fn mime_for(path: &Path) -> &'static str {
     match path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
+        // React designs' source (the page itself is Wren's design page).
+        "jsx" | "tsx" => "text/plain; charset=utf-8",
         "css" => "text/css; charset=utf-8",
         "json" | "map" => "application/json",
         "svg" => "image/svg+xml",
@@ -290,7 +300,17 @@ async fn serve(mut stream: TcpStream, roots: Arc<Mutex<HashMap<String, PathBuf>>
         let l = l.to_ascii_lowercase();
         l.starts_with("host:") && l["host:".len()..].trim().starts_with("127.0.0.1:")
     });
-    let file = if host_ok && matches!(method, "GET" | "HEAD") {
+    let get = host_ok && matches!(method, "GET" | "HEAD");
+    // Design mode's libraries, the same for every page.
+    if get && let Some((data, mime)) = target.strip_prefix(DESIGN_ASSETS).and_then(design_asset) {
+        let header = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: max-age=3600\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n", data.len());
+        if stream.write_all(header.as_bytes()).await.is_ok() && method == "GET" {
+            let _ = stream.write_all(data).await;
+        }
+        let _ = stream.flush().await;
+        return;
+    }
+    let file = if get {
         let roots = roots.lock().map(|r| r.clone()).unwrap_or_default();
         resolve_request(&roots, target)
     } else {
@@ -303,13 +323,19 @@ async fn serve(mut stream: TcpStream, roots: Arc<Mutex<HashMap<String, PathBuf>>
             .await;
         return;
     };
-    let data = match tokio::fs::metadata(&file).await {
-        Ok(m) if m.len() <= MAX_SERVE_BYTES => tokio::fs::read(&file).await.unwrap_or_default(),
-        _ => Vec::new(),
+    // A React design: Wren's page that renders it (`?raw` = the source itself).
+    let raw = target.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == "raw"));
+    let (data, mime) = if designs::is_react(&file) && !raw {
+        (design_page(&file).into_bytes(), "text/html; charset=utf-8")
+    } else {
+        let data = match tokio::fs::metadata(&file).await {
+            Ok(m) if m.len() <= MAX_SERVE_BYTES => tokio::fs::read(&file).await.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        (data, mime_for(&file))
     };
     let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
-        mime_for(&file),
+        "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
         data.len()
     );
     if stream.write_all(header.as_bytes()).await.is_ok() && method == "GET" {
@@ -318,13 +344,40 @@ async fn serve(mut stream: TcpStream, roots: Arc<Mutex<HashMap<String, PathBuf>>
     let _ = stream.flush().await;
 }
 
+// ---------------- Design mode's libraries ----------------
+
+/// Where the visuals server answers with Design mode's libraries.
+pub const DESIGN_ASSETS: &str = "/_wren/design/";
+
+/// Built by `npm run build:design` (scripts/build-design-runtime.mjs).
+fn design_asset(name: &str) -> Option<(&'static [u8], &'static str)> {
+    match name.split(['?', '#']).next()? {
+        "runtime.js" => Some((include_bytes!("../design-runtime/runtime.js"), "text/javascript; charset=utf-8")),
+        "tailwind.js" => Some((include_bytes!("../design-runtime/tailwind.js"), "text/javascript; charset=utf-8")),
+        "licenses.txt" => Some((include_bytes!("../design-runtime/LICENSES.txt"), "text/plain; charset=utf-8")),
+        _ => None,
+    }
+}
+
+/// The page that shows a React design: Tailwind + Wren's runtime, which
+/// fetches `<file>?raw`, compiles it and renders its default export.
+pub fn design_page(file: &Path) -> String {
+    let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let title = name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    // A JSON string can't end the <script> early once '<' is escaped.
+    let src = serde_json::to_string(&format!("{}?raw", percent_encode(&name))).unwrap_or_default().replace('<', "\\u003c");
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title}</title>\n<style>:root{{color-scheme:light dark}}html,body{{margin:0;min-height:100%}}</style>\n<script src=\"{DESIGN_ASSETS}tailwind.js\"></script>\n<script src=\"{DESIGN_ASSETS}runtime.js\"></script>\n</head>\n<body>\n<div id=\"root\"></div>\n<script>WrenDesign.render({src});</script>\n</body>\n</html>\n"
+    )
+}
+
 // ---------------- page source (the panel's Code tab) ----------------
 
 /// Largest source the Code tab shows or saves.
 pub const MAX_SOURCE_BYTES: usize = 5 * 1024 * 1024;
 
 /// Local files the Code tab may change (text the page uses, never programs or pictures).
-const EDITABLE_EXTS: &[&str] = &["html", "htm", "svg", "css", "js", "mjs", "json", "txt", "md", "csv"];
+const EDITABLE_EXTS: &[&str] = &["html", "htm", "svg", "css", "js", "mjs", "jsx", "tsx", "json", "txt", "md", "csv"];
 
 /// What the panel's Code tab shows.
 #[derive(Serialize, Debug)]
@@ -378,12 +431,20 @@ impl Visuals {
         let Some(file) = self.file_for(address) else {
             return fetch_source(address, dev).await;
         };
-        read_source(&file, known_mtime)
+        let mut s = read_source(&file, known_mtime)?;
+        if let Some(designs::Place::Version { n, .. }) = designs::place(&file) {
+            s.editable = false;
+            s.note = Some(format!("Version {n}, kept by Wren: read-only. Restore it to keep working from it."));
+        }
+        Ok(s)
     }
 
     /// Write the Code tab's text back to the page's file. Returns the new mtime.
     pub fn save(&self, address: &str, text: &str) -> Result<u64, String> {
         let file = self.file_for(address).ok_or("Only pages from your project can be changed. Use Save as… for a copy.")?;
+        if matches!(designs::place(&file), Some(designs::Place::Version { .. })) {
+            return Err("Versions Wren kept can't be changed. Restore it first.".into());
+        }
         write_source(&file, text)
     }
 }
@@ -792,6 +853,67 @@ mod tests {
         let future = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64 + 60_000;
         assert!(recent_visuals(&cwd, future).is_empty());
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    async fn http_get(port: u16, path: &str) -> String {
+        let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        s.write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").as_bytes()).await.unwrap();
+        let mut out = Vec::new();
+        s.read_to_end(&mut out).await.unwrap();
+        String::from_utf8_lossy(&out).to_string()
+    }
+
+    #[tokio::test]
+    async fn react_designs_get_wrens_design_page() {
+        let tmp = std::env::temp_dir().join(format!("wren-design-{}", random_token()));
+        std::fs::create_dir_all(tmp.join("designs/versions/my app")).unwrap();
+        std::fs::write(tmp.join("designs/my app.jsx"), "export default function App() { return <p>hi</p> }").unwrap();
+        std::fs::write(tmp.join("designs/versions/my app/v1.jsx"), "export default () => null").unwrap();
+        let v = Visuals::default();
+        let url = v.url_for(&tmp.to_string_lossy(), "designs/my app.jsx").await.unwrap();
+        let port = Url::parse(&url).unwrap().port().unwrap();
+        let path = Url::parse(&url).unwrap().path().to_string();
+
+        let page = http_get(port, &path).await;
+        assert!(page.starts_with("HTTP/1.1 200") && page.contains("text/html"), "{page}");
+        assert!(page.contains(r#"WrenDesign.render("my%20app.jsx?raw")"#), "{page}");
+        assert!(page.contains("/_wren/design/runtime.js") && page.contains("/_wren/design/tailwind.js"));
+        let raw = http_get(port, &format!("{path}?raw")).await;
+        assert!(raw.contains("text/plain") && raw.ends_with("return <p>hi</p> }"), "{raw}");
+        for lib in ["runtime.js", "tailwind.js", "licenses.txt"] {
+            assert!(http_get(port, &format!("{DESIGN_ASSETS}{lib}")).await.starts_with("HTTP/1.1 200"), "{lib}");
+        }
+        assert!(http_get(port, &format!("{DESIGN_ASSETS}../secret")).await.starts_with("HTTP/1.1 404"));
+        // A title can't break out of the page.
+        let evil = design_page(Path::new("<script>a&b<!--.jsx"));
+        assert!(evil.contains("<title>&lt;script&gt;a&amp;b&lt;!--.jsx</title>"), "{evil}");
+        assert_eq!(evil.matches("<script").count(), 3, "only Wren's own scripts: {evil}");
+
+        // The Code tab: the design is editable, a kept version isn't.
+        assert!(v.source(&url, None, None).await.unwrap().editable);
+        let old = v.url_in(std::fs::canonicalize(tmp.join("designs")).unwrap(), Path::new("versions/my app/v1.jsx")).await.unwrap();
+        let src = v.source(&old, None, None).await.unwrap();
+        assert!(!src.editable && src.note.unwrap().contains("Version 1"));
+        assert!(v.save(&old, "x").is_err());
+        assert_eq!(std::fs::read_to_string(tmp.join("designs/versions/my app/v1.jsx")).unwrap(), "export default () => null");
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Manual check of the design runtime in a real browser:
+    /// `WREN_DESIGN_DIR=<project> cargo test serve_designs_for_a_while -- --nocapture`
+    /// prints the address of every design in <project>/designs and serves
+    /// them for WREN_DESIGN_SECS seconds (default 60).
+    #[tokio::test]
+    async fn serve_designs_for_a_while() {
+        let Ok(dir) = std::env::var("WREN_DESIGN_DIR") else { return };
+        let v = Visuals::default();
+        for e in std::fs::read_dir(Path::new(&dir).join("designs")).unwrap().flatten() {
+            if designs::is_design(&e.path()) {
+                println!("DESIGN {}", v.url_for(&dir, &e.path().to_string_lossy()).await.unwrap());
+            }
+        }
+        let secs = std::env::var("WREN_DESIGN_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
     }
 
     #[test]

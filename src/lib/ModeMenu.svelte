@@ -42,6 +42,11 @@
       codex: 'Visualization instructions; the page opens in the browser panel',
       antigravity: 'Visualization instructions sent with each message',
     },
+    design: {
+      claude: 'Design guide; React + Tailwind or HTML, live in the browser panel',
+      codex: 'Design guide; React + Tailwind or HTML, live in the browser panel',
+      antigravity: 'Design guide sent with each message',
+    },
   };
 
   function toggleBrowser() {
@@ -73,6 +78,8 @@
 {#snippet icon(m: Mode)}
   {#if m === 'study'}
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 9 12 4 2 9l10 5 10-5z" /><path d="M6 11v5c3 2 9 2 12 0v-5" /></svg>
+  {:else if m === 'design'}
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3.5-3.6 3.5h-2.1a1.8 1.8 0 0 0-1.3 3.1c.4.4.6.9.6 1.4 0 .6-.5 1-1.1 1z" /><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none" /></svg>
   {:else if m === 'visualize'}
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2" /><path d="m10 8.5 4.5 2.5-4.5 2.5z" /><path d="M8 21h8" /></svg>
   {:else}
@@ -87,7 +94,7 @@
     aria-haspopup="menu"
     aria-expanded={open}
     aria-label="Add files, modes and the AI's browser"
-    title="Add files, Study, Deep research, Visualize, Browser for the AI"
+    title="Add files, Study, Deep research, Visualize, Design, Browser for the AI"
     onclick={() => (open = !open)}
     onkeydown={(e) => e.key === 'Escape' && (open = false)}
   >
@@ -172,6 +179,8 @@
     left: 0;
     z-index: 20;
     width: 300px;
+    max-height: min(70vh, 620px);
+    overflow-y: auto;
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 12px;

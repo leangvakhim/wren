@@ -27,8 +27,8 @@ export interface PaneConfig {
   aiBrowser?: boolean;
 }
 
-/** Study / Deep research / Visualize (see the "+" menu in the message box). */
-export type Mode = 'study' | 'research' | 'visualize';
+/** Study / Deep research / Visualize / Design (see the "+" menu in the message box). */
+export type Mode = 'study' | 'research' | 'visualize' | 'design';
 
 export const MODES: Record<Mode, { label: string; hint: string }> = {
   study: { label: 'Study', hint: 'Tutor mode: explains step by step, gives hints before answers and checks your understanding.' },
@@ -39,6 +39,10 @@ export const MODES: Record<Mode, { label: string; hint: string }> = {
   visualize: {
     label: 'Visualize',
     hint: 'Explains with an interactive animation (play, step, change the input), saved in visuals/ and opened in the browser panel.',
+  },
+  design: {
+    label: 'Design',
+    hint: 'Designs UIs and web pages (HTML or React with Tailwind, icons and charts) like Claude artifacts: saved in designs/, shown live in the browser panel, every version kept.',
   },
 };
 

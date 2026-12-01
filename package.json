@@ -1,6 +1,6 @@
 {
   "name": "wren",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Wren: a lightweight desktop GUI for Claude Code, Codex and Antigravity CLI",
   "type": "module",
   "scripts": {
@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "build:phone": "vite build --config phone/vite.config.ts",
     "dev:phone": "vite --config phone/vite.config.ts",
-    "check:phone": "svelte-check --tsconfig ./phone/tsconfig.json"
+    "check:phone": "svelte-check --tsconfig ./phone/tsconfig.json",
+    "build:design": "node scripts/build-design-runtime.mjs"
   },
   "license": "MIT",
   "dependencies": {
@@ -40,7 +41,13 @@
     "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "^2.65.1",
     "@sveltejs/vite-plugin-svelte": "^7.1.2",
+    "@tailwindcss/browser": "4.3.5",
     "@tauri-apps/cli": "^2",
+    "lucide-react": "1.84.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "3.11.3",
+    "sucrase": "3.35.1",
     "svelte": "^5.56.3",
     "svelte-check": "^4.6.0",
     "typescript": "~6.0.3",

@@ -190,6 +190,8 @@
   let recapFrom: string | null = null;
   /** The project folder changed during the chat; the next message tells the AI. */
   let folderMoved: { from: string; to: string } | null = null;
+  /** You restored an older version of a design in the browser panel: the AI learns it with the next message. */
+  let designNote: string | null = null;
 
   function markApplied() {
     appliedAccount = config.accountId;
@@ -232,9 +234,23 @@
   /**
    * After a turn: pages the AI wrote (any .html in its tool calls, or new
    * files in visuals/) get a card. In Visualize mode the newest opens by itself.
+   * Designs (designs/) get a new version kept by Wren and a card saying which;
+   * in Design mode the newest opens by itself.
    */
   async function showNewVisuals() {
     if (!config.cwd) return;
+    const designed = new Set<string>();
+    let firstDesign: string | null = null;
+    try {
+      const snaps = await invoke<{ path: string; file: string; version: number; count: number }[]>('design_snapshot', { cwd: config.cwd, since: Math.max(0, turnSentAt - 2000) });
+      for (const d of snaps) {
+        const full = fullPath(d.path);
+        designed.add(full);
+        push({ role: 'visual', text: `${d.file} · version ${d.version}`, detail: full });
+        firstDesign ??= full;
+      }
+    } catch {}
+    if (firstDesign) browser?.refreshDesign();
     // Newest pages in visuals/ first, then any other .html the AI wrote.
     const paths = new Set<string>();
     try {
@@ -247,11 +263,14 @@
     }
     let first: string | null = null;
     for (const full of paths) {
+      // Designs only get a card when they have a new version (above).
+      if (designed.has(full) || /[\\/]designs[\\/][^\\/]+$/.test(full)) continue;
       push({ role: 'visual', text: full.split(/[\\/]/).pop() ?? full, detail: full });
       first ??= full;
     }
-    if (first) persist();
-    if (first && config.mode === 'visualize') openVisual(first);
+    if (first || firstDesign) persist();
+    if (firstDesign && config.mode === 'design') openVisual(firstDesign);
+    else if (first && config.mode === 'visualize') openVisual(first);
   }
 
   /** Drag the divider between the chat and the browser. */
@@ -1395,7 +1414,7 @@
       push({
         role: 'info',
         text: config.mode
-          ? `${MODES[config.mode].label} is on.${config.mode === 'research' ? ' The final report is also saved in the project folder under research/.' : ''}${config.mode === 'visualize' ? ' Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.' : ''}`
+          ? `${MODES[config.mode].label} is on.${config.mode === 'research' ? ' The final report is also saved in the project folder under research/.' : ''}${config.mode === 'visualize' ? ' Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.' : ''}${config.mode === 'design' ? ' Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).' : ''}`
           : 'Back to normal mode.',
       });
       persist();
@@ -1705,6 +1724,9 @@
     if (moved) {
       cliText = `(Note from Wren: the project folder for this conversation is now ${moved.to}. Earlier messages and file paths refer to ${moved.from}. Work in the new folder from now on.)\n\n${cliText}`;
     }
+    const restored = designNote;
+    designNote = null;
+    if (restored) cliText = `(Note from Wren: ${restored})\n\n${cliText}`;
     try {
       await invoke('send_message', {
         paneId,
@@ -1715,6 +1737,7 @@
       });
     } catch (e) {
       folderMoved = moved;
+      designNote ??= restored;
       busy = false;
       endTurn();
       push({ role: 'error', text: String(e) });
@@ -2416,7 +2439,7 @@
         bind:value={input}
         onkeydown={onKey}
         onpaste={onPaste}
-        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : `Message ${providerLabel}`}
+        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : config.mode === 'design' ? `What should ${providerLabel} design?` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">
@@ -2478,7 +2501,7 @@
       onkeydown={nudgeDivider}
     ></div>
     <div class="bpane" style:flex-basis={`${browserShare * 100}%`}>
-      <BrowserPanel bind:this={browser} {paneId} onclose={() => (browserOpen = false)} />
+      <BrowserPanel bind:this={browser} {paneId} onclose={() => (browserOpen = false)} onrestore={(note) => (designNote = designNote ? `${designNote} Then: ${note}` : note)} />
     </div>
   {/if}
   </div>

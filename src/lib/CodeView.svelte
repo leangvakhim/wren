@@ -44,6 +44,7 @@
     const ext = file.split('.').pop()?.toLowerCase() ?? '';
     if (ext === 'css') return cm.css.css();
     if (ext === 'js' || ext === 'mjs' || ext === 'json') return cm.js.javascript();
+    if (ext === 'jsx' || ext === 'tsx') return cm.js.javascript({ jsx: true, typescript: ext === 'tsx' });
     if (['txt', 'md', 'csv'].includes(ext)) return [];
     // .html/.svg and web pages (whose address may not end in .html)
     return cm.html.html();

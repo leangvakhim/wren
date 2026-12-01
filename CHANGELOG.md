@@ -5,6 +5,26 @@ for the version being released to the top of the GitHub release notes, and
 Wren shows it in the update window ("What's new"). Add a section before
 tagging a new version.
 
+## 0.2.6
+
+- **Design mode**: a new **Design** item in the + menu. Ask for a screen,
+  a web page, a dashboard or a component and the AI designs it the way
+  Claude's artifacts do: one working file in your project's `designs/`
+  folder that opens by itself in the browser panel next to the chat.
+- **HTML or React**: the AI picks a plain HTML page or a React component.
+  React designs can use Tailwind CSS, Lucide icons and Recharts charts,
+  which come with Wren, so designs work offline and nothing loads from the
+  internet.
+- **Every version kept**: after each answer Wren saves a version of every
+  design that changed (`designs/versions/<name>/`). Step through them with
+  ‹ › in the browser panel and press **Restore** to make an older one the
+  design again (nothing is lost; the AI is told with your next message).
+- **A design guide built in**: the AI is asked for real typography, a
+  deliberate palette, light and dark themes, layouts from phone to desktop
+  width, keyboard use and believable content, not the generic "AI look".
+- **Edit the code yourself**: the Code tab shows and edits React designs
+  too (`.jsx` / `.tsx`), with colours.
+
 ## 0.2.5
 
 - **Jump to the end**: scroll up in a chat and a round ↓ button appears just

@@ -12,8 +12,19 @@
    * The Code tab shows the page's source: local pages can be edited (saved
    * about 1 s after you stop typing, then the page reloads); web pages are
    * a read-only copy of their HTML.
+   * Designs (designs/<name>.html|.jsx|.tsx) get a version bar: step through
+   * the versions Wren kept and restore one (see src-tauri/src/designs.rs).
    */
-  let { paneId, onclose }: { paneId: string; onclose: () => void } = $props();
+  let {
+    paneId,
+    onclose,
+    onrestore,
+  }: {
+    paneId: string;
+    onclose: () => void;
+    /** An older design version was restored: a note for the AI's next message. */
+    onrestore?: (note: string) => void;
+  } = $props();
 
   let holder: HTMLDivElement | undefined = $state();
   let address = $state('');
@@ -44,6 +55,68 @@
   const canCode = $derived(created && /^https?:/i.test(pageUrl));
   const REVEAL = navigator.userAgent.includes('Mac') ? 'Show in Finder' : navigator.userAgent.includes('Windows') ? 'Show in Explorer' : 'Show in folder';
 
+  // ---- design versions ----
+  type DesignView = { name: string; current: string | null; versions: { n: number; url: string; at: number }[]; shown: number | null; edited: boolean };
+  let design = $state<DesignView | null>(null);
+  let restoring = $state(false);
+  /** The places ‹ › step through: the kept versions, the newest being the design file itself. */
+  const stops = $derived.by(() => {
+    if (!design) return [];
+    const v: { url: string; n: number | null; at: number }[] = design.versions.map((x) => ({ ...x }));
+    if (!design.current) return v;
+    const cur = { url: design.current, n: null, at: 0 };
+    // Edited since the newest version (e.g. in the Code tab): one more stop.
+    if (design.edited || !v.length) return [...v, cur];
+    const last = v[v.length - 1];
+    return [...v.slice(0, -1), { ...cur, n: last.n, at: last.at }];
+  });
+  const pos = $derived(!design ? -1 : design.shown == null ? stops.length - 1 : Math.max(0, stops.findIndex((s) => s.n === design!.shown)));
+  const viewingOld = $derived(!!design && design.shown != null);
+
+  async function loadDesign() {
+    const url = pageUrl;
+    if (!/^http:\/\/127\.0\.0\.1:/.test(url)) {
+      design = null;
+      return;
+    }
+    try {
+      const d = await invoke<DesignView | null>('design_info', { url });
+      if (url === pageUrl) design = d;
+    } catch {
+      if (url === pageUrl) design = null;
+    }
+  }
+
+  /** The AI made a new version: update the bar. */
+  export function refreshDesign() {
+    void loadDesign();
+  }
+
+  function stepVersion(by: number) {
+    const s = stops[pos + by];
+    if (s) void go(s.url, true);
+  }
+
+  async function restoreVersion() {
+    if (!design || design.shown == null || restoring) return;
+    const n = design.shown;
+    restoring = true;
+    try {
+      await flushSave();
+      const url = await invoke<string>('design_restore', { url: pageUrl });
+      const file = decodeURIComponent(url.split('/').pop() ?? design.name);
+      await go(url, true);
+      say(`✓ Version ${n} is the design again`);
+      onrestore?.(`the user restored an earlier version (version ${n}) of the design designs/${file} in Wren's version history. The file now holds that version again; read it before changing it.`);
+    } catch (e) {
+      say(String(e));
+    } finally {
+      restoring = false;
+    }
+  }
+
+  const fmtWhen = (ms: number) => (ms ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '');
+
   const channel = new Channel<BrowserEvent>();
   channel.onmessage = (ev) => {
     switch (ev.kind) {
@@ -57,6 +130,7 @@
         loading = false;
         pageUrl = ev.url;
         if (!editing) address = ev.url;
+        void loadDesign();
         break;
       case 'title':
         title = ev.title;
@@ -75,8 +149,11 @@
     return r ? { x: r.left, y: r.top, w: r.width, h: r.height, vh: window.innerHeight } : { x: 0, y: 0, w: 0, h: 0, vh: 0 };
   }
 
-  /** Open an address (typed, a link from the chat, or a visualization). */
-  export async function go(url: string) {
+  /**
+   * Open an address (typed, a link from the chat, or a visualization).
+   * `keepTab`: stay in the Code tab (e.g. stepping through design versions).
+   */
+  export async function go(url: string, keepTab = false) {
     notice = null;
     editing = false;
     address = url;
@@ -86,8 +163,9 @@
       pageUrl = address;
       created = true;
       last = '';
+      void loadDesign();
       // The same page again (e.g. the AI updated its visualization): stay in Code.
-      if (tab === 'code' && address === srcUrl) loadSource(true);
+      if (tab === 'code' && (address === srcUrl || keepTab)) loadSource(true);
       else tab = 'preview';
     } catch (e) {
       notice = { text: String(e), url: null };
@@ -169,6 +247,7 @@
       save = pending === null ? 'saved' : 'unsaved';
       saveError = '';
       if (srcUrl === pageUrl) nav('reload');
+      if (design) void loadDesign();
     } catch (e) {
       save = 'failed';
       saveError = String(e);
@@ -301,6 +380,36 @@
     </button>
   </form>
   {#if loading}<div class="progress" aria-hidden="true"></div>{/if}
+  {#if design && created && stops.length}
+    <div class="designbar" class:old={viewingOld} role="group" aria-label="Design versions">
+      <span class="dname" title={`Design: designs/${design.name}`}>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3.5-3.6 3.5h-2.1a1.8 1.8 0 0 0-1.3 3.1c.4.4.6.9.6 1.4 0 .6-.5 1-1.1 1z" /><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none" /></svg>
+        <span>{design.name}</span>
+      </span>
+      {#if stops.length > 1}
+        <div class="stepper">
+          <button type="button" class="ghost ib" onclick={() => stepVersion(-1)} disabled={pos <= 0} aria-label="Older version" title="Older version">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+          </button>
+          <span class="ver" aria-live="polite" title={fmtWhen(stops[pos]?.at ?? 0)}>Version {pos + 1} of {stops.length}</span>
+          <button type="button" class="ghost ib" onclick={() => stepVersion(1)} disabled={pos >= stops.length - 1} aria-label="Newer version" title="Newer version">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+          </button>
+        </div>
+      {/if}
+      <span class="dstate">
+        {#if viewingOld}Older version · read-only{:else if design.edited && design.versions.length}Includes your edits{:else}Latest{/if}
+      </span>
+      {#if viewingOld}
+        {#if design.current}
+          <button type="button" class="ghost cb" onclick={() => go(design!.current!, true)} title="Back to the design as it is now">Latest</button>
+        {/if}
+        <button type="button" class="primary sm" onclick={restoreVersion} disabled={restoring} title="Make this version the design again (the current one is kept as a version too)">
+          {restoring ? 'Restoring…' : 'Restore'}
+        </button>
+      {/if}
+    </div>
+  {/if}
   <div class="holder" bind:this={holder}>
     {#if notice}
       <div class="notice" role="alert">
@@ -370,7 +479,7 @@
     {:else if !created}
       <div class="empty">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
-        <p>Type an address above, click a link in the chat, or turn on <b>Visualize</b> in the + menu and ask about an idea.</p>
+        <p>Type an address above, click a link in the chat, or turn on <b>Visualize</b> or <b>Design</b> in the + menu and ask for an explanation or a design.</p>
         <p class="hint">Sign-in pages of Claude, ChatGPT and Google open in your normal browser.</p>
       </div>
     {/if}
@@ -427,4 +536,13 @@
   }
   .srcnote { margin: 0; padding: 5px 10px; font-size: 11.5px; line-height: 1.45; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--border); }
   .codebox { position: relative; flex: 1; min-height: 0; }
+  .designbar { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; padding: 4px 8px 4px 10px; border-bottom: 1px solid var(--border); background: var(--surface); font-size: 12px; }
+  .designbar.old { background: color-mix(in oklab, var(--accent-fill) 10%, var(--surface)); }
+  .dname { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; color: var(--text); }
+  .dname svg { color: var(--accent); flex-shrink: 0; }
+  .dname span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 18rem; }
+  .stepper { display: inline-flex; align-items: center; gap: 0; }
+  .ver { font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; padding: 0 2px; }
+  .dstate { flex: 1; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 4rem; }
+  .designbar .sm { padding: 3px 10px; font-size: 12px; }
 </style>

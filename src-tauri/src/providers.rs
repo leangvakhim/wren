@@ -123,6 +123,9 @@ pub enum Mode {
     Research,
     /// Explain with an interactive animation page, shown in Wren's browser panel.
     Visualize,
+    /// Design UIs and web pages (HTML or React), shown live in the browser
+    /// panel; Wren keeps every version.
+    Design,
 }
 
 pub const STUDY_PROMPT: &str = "Study mode is on. Act as a patient tutor, not just a problem solver:\n\
@@ -148,12 +151,36 @@ pub const VISUALIZE_PROMPT: &str = "Visualize mode is on. The user learns best b
 5. In the chat: a short explanation (the key idea, how to read the animation, one thing to try) and the file path. Do not paste the HTML into the chat.\n\
 For a follow-up about the same topic, update the same file unless the user asks for a new one. If you have a browser tool, open the page and check that it works before answering.";
 
+pub const DESIGN_PROMPT: &str = "Design mode is on. You design user interfaces and web pages the way Claude's artifacts do: every design is one working, polished file that the user sees live in Wren's browser panel next to the chat.\n\
+\n\
+FILES\n\
+1. One file per design in the project's `designs/` folder (create it if needed), named in kebab-case after what it is, e.g. `designs/pricing-page.jsx`. To change a design, edit that same file (read it again first: the user may have edited it in Wren's Code tab); for something new, make a new file. Never create, change or delete anything in `designs/versions/`: after each of your answers Wren keeps a version of every design there by itself, and the user can step back and restore one.\n\
+2. Choose the format:\n\
+- React (`.jsx`, or `.tsx`) for anything interactive or with state: apps, dashboards, forms, components, flows. One file with `export default function App()`. Wren renders it offline with exactly these: React 19 (`import { useState } from 'react'`), Tailwind CSS v4 utility classes (no import or config needed; `dark:` follows the system theme), `lucide-react` icons (`import { Search } from 'lucide-react'`) and `recharts` for charts. No other packages, no CSS files, no imports of local files: everything lives in that one file.\n\
+- HTML (`.html`) for static pages, landing pages, emails and print layouts: one self-contained file with inline CSS and JavaScript.\n\
+3. Nothing may come from the internet: no CDNs, web fonts, remote images or API calls. Use system font stacks, inline SVG, CSS shapes and gradients, and realistic sample content and data written into the file.\n\
+\n\
+DESIGN QUALITY (this matters most)\n\
+- Start from the purpose and the audience, pick a clear visual direction (for example calm and editorial, dense and technical, bold and playful) and commit to it. Avoid the generic AI look: no default indigo/purple-to-pink gradients, no emoji used as icons, no glass effects everywhere, no centred hero followed by three identical feature cards unless the brief asks for it.\n\
+- Typography: a clear type scale (e.g. 12/14/16/20/24/32/48), at most two families from system stacks (ui-sans-serif, ui-serif, ui-monospace, system-ui), tight line height for headings and about 1.5 for body text, 60-75 characters per line, tabular numbers for figures.\n\
+- Colour: one neutral ramp plus one accent, and status colours (success, warning, danger) only where they mean something. Text contrast at least WCAG AA (4.5:1). Design both a light and a dark theme on purpose, following prefers-color-scheme (with Tailwind: `dark:` classes).\n\
+- Layout: a 4/8 px spacing scale, consistent corner radii and shadows, alignment to a grid, generous white space, a clear hierarchy with one primary action per view.\n\
+- Real content: believable names, numbers and copy, never lorem ipsum. Include the states that matter: hover, focus-visible, active, disabled, empty, loading and error.\n\
+- Responsive from 360 px to 1440 px wide, with no sideways scrolling.\n\
+- Accessible: semantic elements (button, nav, main, label), full keyboard use with a visible focus ring, labels for icon-only buttons, alt text, and respect for prefers-reduced-motion. Motion is short (150-250 ms) and has a purpose.\n\
+- Make it work: buttons, tabs, forms, filters and toggles do something believable with local state.\n\
+- If the project already has a design system (CSS variables, a Tailwind config, theme tokens, a brand colour or logo), follow it.\n\
+\n\
+IN THE CHAT\n\
+A short note: the direction you chose, the key decisions, what to try, the file path, and one to three concrete ideas for the next iteration. Do not paste the code into the chat. If something important is unclear (audience, brand, content), make a sensible choice, say what you assumed, and let the user steer.";
+
 impl Mode {
     pub fn prompt(self) -> &'static str {
         match self {
             Mode::Study => STUDY_PROMPT,
             Mode::Research => RESEARCH_PROMPT,
             Mode::Visualize => VISUALIZE_PROMPT,
+            Mode::Design => DESIGN_PROMPT,
         }
     }
 
@@ -274,6 +301,10 @@ impl Provider {
                     Some(Mode::Visualize) => {
                         push("--append-system-prompt");
                         push(VISUALIZE_PROMPT);
+                    }
+                    Some(Mode::Design) => {
+                        push("--append-system-prompt");
+                        push(DESIGN_PROMPT);
                     }
                     None => {}
                 }
@@ -1552,6 +1583,21 @@ mod tests {
         let g = Provider::Antigravity.args(Permission::Manual, None, None, None, Some(Mode::Research));
         assert!(!g.contains(&"--effort".to_string()));
         assert!(Mode::Study.wrap_message("why?").ends_with("</wren_mode>\n\nwhy?"));
+    }
+
+    #[test]
+    fn design_mode_reaches_every_cli() {
+        assert_eq!(serde_json::from_str::<Mode>("\"design\"").unwrap(), Mode::Design);
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Design));
+        assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == DESIGN_PROMPT));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Design));
+        let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
+        let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
+        assert_eq!(v, DESIGN_PROMPT);
+        assert!(Mode::Design.wrap_message("a login page").contains("designs/versions/"));
+        for lib in ["react", "lucide-react", "recharts", "Tailwind"] {
+            assert!(DESIGN_PROMPT.contains(lib), "{lib}");
+        }
     }
 
     #[test]

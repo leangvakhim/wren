@@ -201,6 +201,12 @@ Copies of 0.1.0 have no updater: install 0.1.1 by hand once.
     parallel sub-agents; Codex: live web search; Antigravity: its own search),
     checks sources and writes a cited report. The report is also saved in the
     project folder under `research/`. It uses more of your plan.
+  - *Design*: designs screens, web pages and components like Claude's
+    artifacts. Each design is one file in `designs/` (an HTML page, or a React
+    component with Tailwind, Lucide icons and Recharts, all bundled with Wren
+    and working offline) that opens in the browser panel. Wren keeps a version
+    after every answer in `designs/versions/`; use ‹ › and **Restore** in the
+    panel to go back. Rebuild the bundled libraries with `npm run build:design`.
   - Turning a mode on or off keeps the conversation. Click the mode chip to turn it off.
 - **Files**: paste (⌘V), drop files on the message box, or use **+ → Add files…**.
   Images, PDFs, spreadsheets (CSV, Excel), documents, zips, code and scripts, up to
@@ -263,6 +269,8 @@ src-tauri/src/
   link.rs            approval cards and question forms the CLI waits on (with tests)
   limits.rs          plan limits (5-hour / weekly / daily) read from each CLI (with tests)
   reports.rs         Deep research reports saved to <project>/research/ (with tests)
+  designs.rs         Design mode: versions of <project>/designs/* kept after each turn (with tests)
+  browser.rs         the browser panel + the local server for visuals and designs (with tests)
   models.rs          model + effort lists per AI (with tests)
   history.rs         local conversation history (with tests)
   events.rs          the one event format the UI understands
@@ -271,6 +279,8 @@ src-tauri/src/
   lib.rs             Tauri commands
 phone/               the phone page (Svelte), built into relay/public with `npm run build:phone`
 relay/               the relay (Node; stores nothing, sees only encrypted messages)
+design-runtime/      Design mode's renderer (React, Lucide, Recharts, Sucrase), built with
+                     `npm run build:design` into src-tauri/design-runtime/ (embedded in the app)
 app-icon.svg         the "Perch" logo; regenerate icons with `npx tauri icon app-icon.png`
 ```
 
