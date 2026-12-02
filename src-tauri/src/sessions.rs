@@ -180,7 +180,8 @@ impl Manager {
         Ok(())
     }
 
-    #[cfg(test)]
+    /// For the tests below, which only run on Unix (they drive fake CLIs written as shell scripts).
+    #[cfg(all(test, unix))]
     pub fn send(&self, pane_id: &str, text: String, files: Vec<Outgoing>) -> Result<(), String> {
         self.send_with_history(pane_id, text, files, vec![], None)
     }
