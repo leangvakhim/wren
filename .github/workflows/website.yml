@@ -1,0 +1,86 @@
+# Builds the website (website/) and uploads it to wren.leangvakhim.com.
+# Set-up and secrets: website/deploy.md.
+#
+# Runs when:
+#   - website files, CHANGELOG.md or this workflow change on main;
+#   - you PUBLISH a Wren release on GitHub (new version + download links);
+#   - you press "Run workflow" (Actions → Website).
+# The upload only happens when the repository variable WEBSITE_DEPLOY is 'true';
+# otherwise the site is only built (a check that it still builds).
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'CHANGELOG.md'
+      - '.github/workflows/website.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+jobs:
+  website:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main          # a release event would check out the tag; the site always comes from main
+          fetch-depth: 0     # tags, for the dates of versions without a GitHub release
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Build
+        id: build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node website/build.mjs
+
+      - name: Upload to the server
+        if: vars.WEBSITE_DEPLOY == 'true'
+        env:
+          WEBSITE_SSH_KEY: ${{ secrets.WEBSITE_SSH_KEY }}
+          WEBSITE_KNOWN_HOSTS: ${{ secrets.WEBSITE_KNOWN_HOSTS }}
+          WEBSITE_HOST: ${{ vars.WEBSITE_HOST }}
+          WEBSITE_PORT: ${{ vars.WEBSITE_PORT }}
+        run: |
+          if [ -z "$WEBSITE_SSH_KEY" ] || [ -z "$WEBSITE_KNOWN_HOSTS" ] || [ -z "$WEBSITE_HOST" ]; then
+            echo "::error::Set WEBSITE_SSH_KEY, WEBSITE_KNOWN_HOSTS (secrets) and WEBSITE_HOST (variable). See website/deploy.md, Part 5."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$WEBSITE_SSH_KEY" > ~/.ssh/website_key
+          chmod 600 ~/.ssh/website_key
+          printf '%s\n' "$WEBSITE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server only lets this key run rrsync into /var/www/wren (write-only).
+          rsync -rlcz --delete --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $HOME/.ssh/website_key -p ${WEBSITE_PORT:-22} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes" \
+            website/dist/ "wren-web@${WEBSITE_HOST}:"
+          rm -f ~/.ssh/website_key
+
+      - name: Check the live site
+        if: vars.WEBSITE_DEPLOY == 'true'
+        env:
+          WEBSITE_URL: ${{ vars.WEBSITE_URL }}
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          url="${WEBSITE_URL:-https://wren.leangvakhim.com}"
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS "$url/" | grep -q "v$VERSION" && curl -fsS -o /dev/null "$url/releases/"; then
+              echo "Live: $url shows v$VERSION"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$url doesn't show v$VERSION (or /releases/ failed). On the server: sudo tail -n 20 /var/log/nginx/error.log"
+          exit 1

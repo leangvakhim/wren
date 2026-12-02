@@ -1,0 +1,1454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wren: Claude Code, Codex and Antigravity side by side</title>
+<meta name="description" content="Wren is a small desktop app that runs the official Claude Code, Codex and Antigravity CLIs in up to four panes. Your logins stay with each CLI, your chats stay on your computer.">
+<meta name="color-scheme" content="light dark">
+<!-- build:csp -->
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://wren.leangvakhim.com/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wren">
+<meta property="og:url" content="https://wren.leangvakhim.com/">
+<meta property="og:title" content="Wren: Claude Code, Codex and Antigravity side by side">
+<meta property="og:description" content="A small desktop app that runs the official AI coding CLIs side by side. Your logins stay with each CLI, your chats stay on your computer.">
+<style>
+  /* ---------- Tokens (from Wren's own app: Perch amber on ink and paper) ---------- */
+  :root {
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+    --bg: #f6f6f3;
+    --surface: #ffffff;
+    --surface-2: #efefea;
+    --text: #17181c;
+    --muted: #5c5e66;
+    --border: #deded8;
+    --accent: #a85d14;          /* amber as text: AA on paper */
+    --accent-fill: #e39b4b;     /* amber as a surface, with ink text */
+    --accent-fill-hover: #d98a35;
+    --accent-soft: #f8e7d2;
+    --on-accent: #17181c;
+    --ok: #1e7d3a;
+    --danger: #b3261e;
+    --eye: #17181c;
+    --user-bg: #17181c;
+    --user-text: #f6f6f3;
+    --band: #17181c;            /* the privacy band stays ink in both themes */
+    --band-text: #ecece8;
+    --band-muted: #a0a2aa;
+    --band-line: #2c2d33;
+
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 16px;
+    --shadow-sm: 0 1px 2px rgb(23 24 28 / .06);
+    --shadow-lg: 0 1px 2px rgb(23 24 28 / .06), 0 24px 48px -16px rgb(23 24 28 / .18);
+    --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-fill);
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  :root[data-theme="dark"] {
+    --bg: #111216;
+    --surface: #17181c;
+    --surface-2: #1f2026;
+    --text: #ecece8;
+    --muted: #a0a2aa;
+    --border: #2c2d33;
+    --accent: #e9a862;
+    --accent-soft: #3a2c16;
+    --ok: #5cc97a;
+    --danger: #ff8a80;
+    --eye: #111216;
+    --user-bg: #2e3038;
+    --user-text: #ecece8;
+    --band: #0b0c0f;
+    --band-line: #26272d;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / .4);
+    --shadow-lg: 0 1px 2px rgb(0 0 0 / .4), 0 24px 48px -16px rgb(0 0 0 / .6);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111216;
+      --surface: #17181c;
+      --surface-2: #1f2026;
+      --text: #ecece8;
+      --muted: #a0a2aa;
+      --border: #2c2d33;
+      --accent: #e9a862;
+      --accent-soft: #3a2c16;
+      --ok: #5cc97a;
+      --danger: #ff8a80;
+      --eye: #111216;
+      --user-bg: #2e3038;
+      --user-text: #ecece8;
+      --band: #0b0c0f;
+      --band-line: #26272d;
+      --shadow-sm: 0 1px 2px rgb(0 0 0 / .4);
+      --shadow-lg: 0 1px 2px rgb(0 0 0 / .4), 0 24px 48px -16px rgb(0 0 0 / .6);
+    }
+  }
+
+  /* ---------- Base ---------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: clip; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 var(--sans);
+    font-feature-settings: "kern";
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  h1, h2, h3, h4 { margin: 0; line-height: 1.1; letter-spacing: -0.02em; font-weight: 650; }
+  p { margin: 0; }
+  a { color: inherit; }
+  code, kbd, .mono { font-family: var(--mono); font-size: 0.875em; }
+  .num { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
+  ::selection { background: var(--accent-fill); color: var(--on-accent); }
+
+  .wrap { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 480px) { .wrap { padding: 0 16px; } }
+
+  .skip {
+    position: absolute; left: 16px; top: -48px; z-index: 50;
+    background: var(--accent-fill); color: var(--on-accent);
+    padding: 8px 16px; border-radius: var(--r-sm); text-decoration: none; font-weight: 600;
+  }
+  .skip:focus { top: 16px; }
+
+  .eyebrow {
+    font: 500 12px/1.4 var(--mono);
+    letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  .eyebrow b { color: var(--accent); font-weight: 600; }
+
+  /* ---------- Buttons ---------- */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 20px;
+    border-radius: var(--r-md); border: 1px solid transparent;
+    font: 600 16px/1 var(--sans); text-decoration: none; cursor: pointer;
+    transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary { background: var(--accent-fill); color: var(--on-accent); }
+  .btn-primary:hover { background: var(--accent-fill-hover); }
+  .btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
+  .btn-ghost:hover { background: var(--surface-2); }
+  .btn-sm { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: var(--r-sm); }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .btn[disabled] { opacity: .5; cursor: not-allowed; transform: none; }
+
+  .iconbtn {
+    display: inline-grid; place-items: center;
+    width: 36px; height: 36px; border-radius: var(--r-sm);
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    cursor: pointer; transition: background-color .15s var(--ease);
+  }
+  .iconbtn:hover { background: var(--surface-2); }
+  .iconbtn svg { width: 18px; height: 18px; }
+
+  /* ---------- Header ---------- */
+  .site-header {
+    position: sticky; top: 0; z-index: 30;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: saturate(1.4) blur(10px);
+    -webkit-backdrop-filter: saturate(1.4) blur(10px);
+    border-bottom: 1px solid transparent;
+    transition: border-color .2s var(--ease);
+  }
+  .site-header.scrolled { border-bottom-color: var(--border); }
+  .site-header .wrap { display: flex; align-items: center; gap: 24px; height: 64px; }
+  .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+  .brand svg { width: 28px; height: 28px; color: var(--accent-fill); }
+  .wordmark { font: 650 22px/1 var(--sans); letter-spacing: -0.04em; }
+  .wordmark i { font-style: normal; color: var(--accent-fill); }
+  .nav { display: flex; gap: 4px; margin-left: 8px; }
+  .nav a {
+    padding: 8px 12px; border-radius: var(--r-sm);
+    color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
+    transition: color .15s var(--ease), background-color .15s var(--ease);
+  }
+  .nav a:hover { color: var(--text); background: var(--surface-2); }
+  .header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .menu-btn { display: none; }
+  @media (max-width: 820px) {
+    .nav {
+      display: none; position: absolute; left: 0; right: 0; top: 64px;
+      flex-direction: column; gap: 0; margin: 0; padding: 8px 16px 16px;
+      background: var(--bg); border-bottom: 1px solid var(--border);
+    }
+    .nav.open { display: flex; }
+    .nav a { padding: 12px; font-size: 16px; }
+    .menu-btn { display: inline-grid; }
+    .header-actions .gh { display: none; }
+  }
+
+  /* ---------- Hero ---------- */
+  .hero { padding: 72px 0 0; }
+  .hero-grid {
+    display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+    gap: 48px; align-items: end;
+  }
+  .hero h1 {
+    margin-top: 16px;
+    font-size: clamp(40px, 6.2vw, 72px);
+    letter-spacing: -0.035em; line-height: 1.02;
+    max-width: 14ch;
+  }
+  .caret {
+    display: inline-block; width: .42em; height: .09em; margin-left: .06em;
+    background: var(--accent-fill); vertical-align: baseline;
+    animation: blink 1.1s steps(1) infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  .hero .lede { margin-top: 24px; font-size: 20px; line-height: 1.5; color: var(--muted); max-width: 36em; }
+  .hero .lede strong { color: var(--text); font-weight: 600; }
+  .cta-row { margin-top: 32px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .cta-note { margin-top: 12px; font-size: 14px; color: var(--muted); }
+
+  .facts { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+  .facts li {
+    display: flex; justify-content: space-between; gap: 16px;
+    padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 14px;
+  }
+  .facts dt, .facts .k { color: var(--muted); }
+  .facts .v { text-align: right; font-weight: 500; }
+  @media (max-width: 900px) {
+    .hero { padding-top: 48px; }
+    .hero-grid { grid-template-columns: 1fr; gap: 32px; }
+    .hero .lede { font-size: 18px; }
+  }
+
+  /* ---------- App mock ---------- */
+  .mock-stage { margin: 56px 0 0; position: relative; }
+  .mock-stage::before {
+    content: ""; position: absolute; inset: 15% 0 -10% 0; z-index: -1;
+    background: radial-gradient(60% 60% at 50% 40%, color-mix(in srgb, var(--accent-fill) 22%, transparent), transparent 70%);
+    pointer-events: none;
+  }
+  .mock {
+    border: 1px solid var(--border); border-radius: var(--r-lg);
+    background: var(--surface); box-shadow: var(--shadow-lg);
+    overflow: hidden; font-size: 13px;
+  }
+  .mock-bar {
+    display: flex; align-items: center; gap: 12px;
+    height: 44px; padding: 0 12px;
+    border-bottom: 1px solid var(--border); background: var(--surface-2);
+  }
+  .lights { display: flex; gap: 6px; }
+  .lights span { width: 11px; height: 11px; border-radius: 50%; background: var(--border); }
+  .mock-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+  .mock-title svg { width: 16px; height: 16px; color: var(--accent-fill); }
+  .mock-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); }
+  .seg {
+    display: inline-flex; padding: 2px; gap: 2px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .seg button {
+    min-width: 28px; height: 26px; padding: 0 8px; border: 0; border-radius: 6px;
+    background: transparent; color: var(--muted); font: 600 12px/1 var(--sans);
+    cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease);
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+  .seg-label { font-size: 12px; }
+
+  .panes {
+    display: grid; gap: 1px; background: var(--border);
+    height: 540px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .panes[data-layout="1"] { grid-template-columns: 1fr; }
+  .panes[data-layout="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .panes[data-layout="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); height: 720px; }
+  .panes[data-layout="1"] .pane:nth-child(n+2),
+  .panes[data-layout="2"] .pane:nth-child(n+3),
+  .panes[data-layout="3"] .pane:nth-child(n+4) { display: none; }
+
+  .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); }
+  .pane-head {
+    display: flex; align-items: center; gap: 8px; flex-wrap: nowrap;
+    padding: 8px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .dot.claude { background: #2a78d6; }
+  .dot.codex { background: #eb6834; }
+  .dot.agy { background: #1baf7a; }
+  .pane-head .ai { font-weight: 600; }
+  .pane-head .acct { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .pane-head .perm {
+    margin-left: auto; flex: none;
+    font: 500 11px/1 var(--mono); color: var(--muted);
+    padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px;
+  }
+  .msgs {
+    flex: 1; min-height: 0; overflow: hidden; position: relative;
+    display: flex; flex-direction: column; justify-content: flex-end; gap: 12px;
+    padding: 16px;
+  }
+  .msgs::before {
+    content: ""; position: absolute; left: 0; right: 0; top: 0; height: 40px; z-index: 1;
+    background: linear-gradient(var(--surface), transparent); pointer-events: none;
+  }
+  .you {
+    align-self: flex-end; max-width: 85%;
+    background: var(--user-bg); color: var(--user-text);
+    padding: 8px 12px; border-radius: 12px 12px 4px 12px; line-height: 1.45;
+  }
+  .ans { line-height: 1.55; max-width: 62ch; }
+  .ans p + p, .ans p + ul { margin-top: 6px; }
+  .ans ul { margin: 6px 0 0; padding-left: 18px; }
+  .ans code { background: var(--surface-2); padding: 1px 4px; border-radius: 4px; font-size: 12px; }
+  .steps {
+    border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden;
+  }
+  .steps-head {
+    display: flex; align-items: center; gap: 8px; width: 100%;
+    padding: 8px 10px; border: 0; background: transparent; color: var(--muted);
+    font: 500 12.5px/1.2 var(--sans); text-align: left;
+  }
+  .steps-head .t { margin-left: auto; font-family: var(--mono); font-size: 11.5px; }
+  .steps-rows { border-top: 1px solid var(--border); padding: 4px 0; }
+  .step {
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+    font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden;
+  }
+  .step code { color: var(--text); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+  .step .ok { color: var(--ok); flex: none; }
+  .step .run { color: var(--accent); flex: none; font-family: var(--mono); font-size: 11px; margin-left: auto; }
+  .bird { width: 18px; height: 18px; color: var(--accent-fill); flex: none; }
+  .bird.peck { transform-origin: 50% 88%; animation: peck 1.6s var(--ease) infinite; }
+  @keyframes peck {
+    0%, 30%, 100% { transform: rotate(0); }
+    40% { transform: rotate(38deg); } 48% { transform: rotate(8deg); }
+    56% { transform: rotate(38deg); } 66% { transform: rotate(0); }
+  }
+
+  .approve {
+    border: 1px solid color-mix(in srgb, var(--accent-fill) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+    border-radius: var(--r-md); padding: 10px 12px;
+  }
+  .approve .q { font-weight: 600; }
+  .approve pre {
+    margin: 8px 0; padding: 8px 10px; border-radius: var(--r-sm);
+    background: var(--surface); border: 1px solid var(--border);
+    font: 12px/1.4 var(--mono); white-space: pre-wrap; word-break: break-word;
+  }
+  .approve .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .approve .acts button {
+    height: 28px; padding: 0 10px; border-radius: 6px; cursor: pointer;
+    font: 600 12px/1 var(--sans); border: 1px solid var(--border);
+    background: var(--surface); color: var(--text);
+    transition: background-color .15s var(--ease);
+  }
+  .approve .acts button:hover { background: var(--surface-2); }
+  .approve .acts button.primary { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); }
+  .approve .acts button.primary:hover { background: var(--accent-fill-hover); }
+  .approve.done { background: transparent; border-color: var(--border); padding: 8px 10px; color: var(--muted); }
+
+  .card {
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: 8px 10px; background: var(--bg);
+  }
+  .card .thumb {
+    width: 44px; height: 32px; border-radius: 4px; flex: none;
+    background:
+      linear-gradient(var(--accent-fill), var(--accent-fill)) 6px 6px / 14px 3px no-repeat,
+      linear-gradient(var(--border), var(--border)) 6px 13px / 32px 2px no-repeat,
+      linear-gradient(var(--border), var(--border)) 6px 18px / 24px 2px no-repeat,
+      linear-gradient(var(--text), var(--text)) 6px 24px / 12px 4px no-repeat,
+      var(--surface);
+    border: 1px solid var(--border);
+  }
+  .card .nm { font-weight: 600; }
+  .card .sub { color: var(--muted); font-size: 12px; }
+
+  .composer {
+    margin: 0 12px 12px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface);
+  }
+  .composer .ph { color: var(--muted); }
+  .composer .row { display: flex; align-items: center; gap: 6px; margin-top: 8px; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 6px; border-radius: 6px; background: var(--surface-2); }
+  .chip svg { width: 12px; height: 12px; }
+  .meters { margin-left: auto; display: flex; gap: 8px; align-items: center; font-family: var(--mono); font-size: 11px; }
+  .mini { display: inline-block; width: 28px; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden; vertical-align: middle; }
+  .mini i { display: block; height: 100%; background: #2a78d6; }
+
+  .mock-caption { margin-top: 16px; display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 14px; }
+  .mock-caption span::before { content: "— "; color: var(--accent); }
+
+  @media (max-width: 900px) {
+    .panes { height: 500px; }
+    .panes[data-layout="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
+    .panes[data-layout="3"] .pane:first-child { grid-column: span 2; }
+  }
+  @media (max-width: 640px) {
+    .mock-tools .seg-label, .mock-tools .seg { display: none; }
+    .panes, .panes[data-layout] { grid-template-columns: 1fr; grid-template-rows: none; height: 520px; }
+    .panes[data-layout] .pane:nth-child(n+2) { display: none; }
+    .panes[data-layout] .pane:first-child { grid-column: auto; }
+    .mock-small-note { display: block !important; }
+  }
+  .mock-small-note { display: none; padding: 8px 12px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); background: var(--surface-2); }
+
+  /* ---------- Works with ---------- */
+  .works { margin-top: 72px; padding: 24px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .works .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 40px; }
+  .works .label { font-size: 14px; color: var(--muted); }
+  .cli { display: inline-flex; align-items: center; gap: 10px; font-weight: 600; font-size: 18px; letter-spacing: -0.01em; }
+  .cli small { font: 500 12px/1 var(--mono); color: var(--muted); padding: 4px 6px; border: 1px solid var(--border); border-radius: 4px; }
+
+  /* ---------- Sections ---------- */
+  section.block { padding: 112px 0; }
+  @media (max-width: 720px) { section.block { padding: 72px 0; } }
+  .sec-head { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px; }
+  .sec-head h2 { font-size: clamp(32px, 4vw, 48px); letter-spacing: -0.03em; margin-top: 12px; }
+  .sec-head p { color: var(--muted); font-size: 18px; max-width: 34em; align-self: end; }
+  @media (max-width: 900px) { .sec-head { grid-template-columns: 1fr; gap: 16px; } }
+
+  /* Features: an editorial index, not a card grid */
+  .features { margin-top: 64px; display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px; }
+  .features-aside { position: sticky; top: 96px; align-self: start; }
+  .toc { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border); }
+  .toc a {
+    display: flex; gap: 12px; padding: 6px 0 6px 16px; margin-left: -1px;
+    border-left: 2px solid transparent; color: var(--muted); text-decoration: none; font-size: 14px;
+    transition: color .15s var(--ease), border-color .15s var(--ease);
+  }
+  .toc a span { font-family: var(--mono); font-size: 12px; padding-top: 2px; }
+  .toc a:hover { color: var(--text); }
+  .toc a.on { color: var(--text); border-left-color: var(--accent-fill); }
+  .feature-list { list-style: none; margin: 0; padding: 0; }
+  .feature {
+    display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 0 16px;
+    padding: 40px 0; border-top: 1px solid var(--border); scroll-margin-top: 80px;
+  }
+  .feature:last-child { border-bottom: 1px solid var(--border); }
+  .feature .n { font: 500 14px/1.6 var(--mono); color: var(--accent); }
+  .feature h3 { font-size: 24px; letter-spacing: -0.02em; }
+  .feature h3 .tag {
+    display: inline-block; vertical-align: middle; margin-left: 8px;
+    font: 600 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+    padding: 4px 6px; border-radius: 4px; color: var(--accent); background: var(--accent-soft);
+  }
+  .feature p { margin-top: 12px; color: var(--muted); max-width: 60ch; }
+  .feature .demo { grid-column: 2; margin-top: 24px; }
+  @media (max-width: 900px) {
+    .features { grid-template-columns: 1fr; margin-top: 40px; }
+    .features-aside { display: none; }
+  }
+  @media (max-width: 480px) {
+    .feature { grid-template-columns: 1fr; }
+    .feature .n { margin-bottom: 8px; }
+    .feature .demo { grid-column: 1; }
+  }
+
+  /* Feature demos */
+  .perm-demo { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 16px; max-width: 560px; }
+  .perm-demo .seg button { height: 32px; padding: 0 12px; font-size: 13px; }
+  .perm-demo .explain { margin-top: 12px; font-size: 14px; color: var(--muted); min-height: 3em; }
+  .perm-demo .explain b { color: var(--text); font-weight: 600; }
+
+  .limits-demo { border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); max-width: 640px; }
+  .lrow { display: grid; grid-template-columns: 160px minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; }
+  .lrow + .lrow { border-top: 1px solid var(--border); }
+  .lrow .who { font-weight: 600; font-size: 14px; }
+  .lrow .who small { display: block; color: var(--muted); font-weight: 400; font-size: 12px; margin-top: 2px; }
+  .meter .top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  .meter .top b { color: var(--text); font-weight: 600; }
+  .bar { height: 6px; margin: 6px 0; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 3px; background: #2a78d6; }
+  .bar i.codex { background: #eb6834; }
+  .bar i.warn { background: #fab219; }
+  .meter .reset { font-size: 12px; color: var(--muted); }
+  .meter .warnline { font-size: 12px; color: var(--text); }
+  @media (max-width: 560px) { .lrow { grid-template-columns: 1fr 1fr; } .lrow .who { grid-column: span 2; } }
+
+  .accounts-demo { display: flex; flex-wrap: wrap; gap: 8px; }
+  .acct-pill {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px;
+    border: 1px solid var(--border); border-radius: 999px; background: var(--surface); font-size: 14px;
+  }
+  .acct-pill .st { font-size: 12px; color: var(--muted); }
+  .acct-pill.hit { border-color: color-mix(in srgb, #fab219 60%, var(--border)); }
+
+  .switch-demo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+  .switch-demo .node { padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); display: inline-flex; gap: 8px; align-items: center; }
+  .switch-demo .arrow { color: var(--muted); font-family: var(--mono); }
+  .switch-demo .recap { color: var(--muted); font-size: 13px; }
+
+  .keys { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: 14px; color: var(--muted); }
+  kbd {
+    display: inline-block; min-width: 24px; padding: 2px 6px; text-align: center;
+    border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px;
+    background: var(--surface); color: var(--text); font-size: 12px;
+  }
+
+  /* ---------- Privacy band ---------- */
+  .band { background: var(--band); color: var(--band-text); }
+  .band .eyebrow { color: var(--band-muted); }
+  .band .eyebrow b { color: var(--accent-fill); }
+  .band .sec-head p { color: var(--band-muted); }
+  .flow {
+    margin-top: 64px; display: grid; grid-template-columns: repeat(5, auto); align-items: center; justify-content: start; gap: 16px;
+  }
+  .flow .box {
+    border: 1px solid var(--band-line); border-radius: var(--r-md); padding: 16px; min-width: 180px;
+    background: rgb(255 255 255 / .03);
+  }
+  .flow .box h4 { font-size: 16px; letter-spacing: -0.01em; }
+  .flow .box p { margin-top: 4px; font-size: 13px; color: var(--band-muted); }
+  .flow .box.mine { border-color: color-mix(in srgb, var(--accent-fill) 60%, var(--band-line)); }
+  .flow .link { font: 500 12px/1.3 var(--mono); color: var(--band-muted); text-align: center; }
+  .flow .link svg { display: block; margin: 4px auto 0; width: 40px; height: 10px; color: var(--accent-fill); }
+  .flow .box.nope { border-style: dashed; opacity: .75; }
+  .flow .box.nope h4 { text-decoration: line-through; text-decoration-color: var(--accent-fill); }
+  @media (max-width: 1000px) {
+    .flow { grid-template-columns: 1fr; justify-content: stretch; }
+    .flow .link svg { transform: rotate(90deg); margin: 8px auto; }
+  }
+  .promises { margin: 64px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 48px; }
+  .promises li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; padding: 20px 0; border-top: 1px solid var(--band-line); }
+  .promises svg { width: 20px; height: 20px; color: var(--accent-fill); margin-top: 2px; }
+  .promises b { display: block; font-weight: 600; }
+  .promises span { color: var(--band-muted); font-size: 15px; }
+  @media (max-width: 720px) { .promises { grid-template-columns: 1fr; } }
+
+  /* ---------- Get started ---------- */
+  .steps-list { margin: 64px 0 0; padding: 0; list-style: none; counter-reset: s; }
+  .steps-list > li {
+    display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px;
+    padding: 32px 0; border-top: 1px solid var(--border);
+  }
+  .steps-list > li:last-child { border-bottom: 1px solid var(--border); }
+  .steps-list h3 { font-size: 20px; display: flex; gap: 12px; align-items: baseline; }
+  .steps-list h3::before {
+    counter-increment: s; content: counter(s, decimal-leading-zero);
+    font: 500 14px/1 var(--mono); color: var(--accent);
+  }
+  .steps-list .help { margin-top: 8px; color: var(--muted); font-size: 15px; padding-left: 30px; }
+  @media (max-width: 900px) { .steps-list > li { grid-template-columns: 1fr; gap: 16px; } }
+
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  .tabs [role="tab"] {
+    position: relative; padding: 10px 12px; border: 0; background: transparent; cursor: pointer;
+    color: var(--muted); font: 500 14px/1 var(--sans); border-radius: var(--r-sm) var(--r-sm) 0 0;
+  }
+  .tabs [role="tab"]:hover { color: var(--text); }
+  .tabs [role="tab"][aria-selected="true"] { color: var(--text); }
+  .tabs [role="tab"][aria-selected="true"]::after {
+    content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--accent-fill);
+  }
+  .tabs .rec { margin-left: 6px; font: 600 10px/1 var(--mono); color: var(--accent); text-transform: uppercase; letter-spacing: .04em; }
+  [role="tabpanel"] { padding-top: 16px; }
+  [role="tabpanel"][hidden] { display: none; }
+
+  .term {
+    display: flex; align-items: flex-start; gap: 12px;
+    background: #17181c; color: #ecece8; border-radius: var(--r-md); padding: 14px 14px 14px 16px;
+    font: 13.5px/1.55 var(--mono);
+  }
+  :root[data-theme="dark"] .term { background: #0b0c0f; border: 1px solid var(--border); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .term { background: #0b0c0f; border: 1px solid var(--border); } }
+  .term + .term { margin-top: 8px; }
+  .term code { flex: 1; min-width: 0; font-size: inherit; overflow-wrap: anywhere; }
+  .term code::before { content: "$ "; color: #e39b4b; }
+  .term .label { display: block; color: #a0a2aa; font-family: var(--sans); font-size: 12px; margin-bottom: 4px; }
+  .copy {
+    flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+    border: 1px solid #3a3b42; border-radius: 6px; background: transparent; color: #ecece8;
+    font: 500 12px/1 var(--sans); cursor: pointer; transition: background-color .15s var(--ease);
+  }
+  .copy:hover { background: #2a2b31; }
+  .copy svg { width: 14px; height: 14px; }
+  .copy.done { border-color: #5cc97a; color: #5cc97a; }
+  .term:focus-within .copy { border-color: #e39b4b; }
+
+  .signin-mock {
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); padding: 16px; font-size: 14px;
+  }
+  .signin-mock .row { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+  .signin-mock .row + .row { border-top: 1px solid var(--border); }
+  .signin-mock .row .who { flex: 1; min-width: 0; }
+  .signin-mock .row .who small { display: block; color: var(--muted); font-size: 12px; }
+  .badge { font: 600 11px/1 var(--mono); padding: 4px 6px; border-radius: 4px; }
+  .badge.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .badge.pend { color: var(--muted); background: var(--surface-2); }
+
+  /* ---------- Download ---------- */
+  .dl { margin-top: 64px; display: grid; grid-template-columns: minmax(0, 8fr) minmax(0, 4fr); gap: 48px; align-items: start; }
+  @media (max-width: 900px) { .dl { grid-template-columns: 1fr; gap: 32px; } }
+  .files { list-style: none; margin: 0; padding: 0; }
+  .file {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; align-items: center;
+    padding: 16px 0; border-bottom: 1px solid var(--border);
+  }
+  .file .what { font-weight: 600; }
+  .file .what .rec { margin-left: 8px; font: 600 11px/1 var(--mono); color: var(--accent); background: var(--accent-soft); padding: 3px 6px; border-radius: 4px; text-transform: uppercase; letter-spacing: .04em; vertical-align: 2px; }
+  .file .fn { grid-column: 1; font: 12.5px/1.4 var(--mono); color: var(--muted); overflow-wrap: anywhere; }
+  .file .btn { grid-row: 1 / span 2; grid-column: 2; }
+  @media (max-width: 480px) { .file { grid-template-columns: 1fr; } .file .btn { grid-row: auto; grid-column: 1; justify-self: start; margin-top: 8px; } }
+  .note {
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: 20px; background: var(--surface);
+  }
+  .note h3 { font-size: 16px; letter-spacing: -0.01em; }
+  .note ol { margin: 12px 0 0; padding-left: 20px; color: var(--muted); font-size: 14px; }
+  .note ol li + li { margin-top: 6px; }
+  .note b { color: var(--text); font-weight: 600; }
+  .note + .note { margin-top: 16px; }
+  .note.mobile-note { display: none; border-color: color-mix(in srgb, var(--accent-fill) 55%, var(--border)); background: var(--accent-soft); }
+
+  /* ---------- Changelog ---------- */
+  .log { margin-top: 64px; list-style: none; padding: 0; }
+  .log li { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 48px; padding: 24px 0; border-top: 1px solid var(--border); }
+  .log li:last-child { border-bottom: 1px solid var(--border); }
+  .log .ver { font: 600 16px/1.4 var(--mono); }
+  .log .ver time { display: block; font: 400 13px/1.4 var(--sans); color: var(--muted); }
+  .log h3 { font-size: 18px; letter-spacing: -0.01em; }
+  .log p { margin-top: 6px; color: var(--muted); max-width: 62ch; }
+  .more-link { display: inline-flex; margin-top: 24px; color: var(--accent); font-weight: 600; text-decoration: none; }
+  .more-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 720px) { .log li { grid-template-columns: 1fr; gap: 8px; } }
+
+  /* ---------- FAQ ---------- */
+  .faq { margin-top: 64px; border-top: 1px solid var(--border); }
+  .faq details { border-bottom: 1px solid var(--border); }
+  .faq summary {
+    list-style: none; cursor: pointer; display: flex; justify-content: space-between; gap: 16px; align-items: center;
+    padding: 20px 4px; font-weight: 600; font-size: 18px; border-radius: var(--r-sm);
+  }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary svg { width: 20px; height: 20px; flex: none; color: var(--muted); transition: transform .2s var(--ease); }
+  .faq details[open] summary svg { transform: rotate(45deg); }
+  .faq summary:hover { color: var(--accent); }
+  .faq .a { padding: 0 4px 24px; color: var(--muted); max-width: 66ch; }
+  .faq .a p + p { margin-top: 8px; }
+
+  /* ---------- Final CTA + footer ---------- */
+  .final { padding: 96px 0; border-top: 1px solid var(--border); }
+  .final .wrap { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 32px; }
+  .final h2 { font-size: clamp(32px, 4.5vw, 56px); letter-spacing: -0.03em; max-width: 16ch; }
+  footer { border-top: 1px solid var(--border); padding: 40px 0 48px; font-size: 14px; color: var(--muted); }
+  footer .wrap { display: grid; grid-template-columns: minmax(0, 4fr) repeat(3, minmax(0, 2fr)); gap: 32px; }
+  footer h4 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--text); font-weight: 600; margin-bottom: 12px; }
+  footer ul { list-style: none; margin: 0; padding: 0; }
+  footer li + li { margin-top: 8px; }
+  footer a { text-decoration: none; }
+  footer a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+  footer .fine { margin-top: 16px; max-width: 40ch; }
+  @media (max-width: 720px) { footer .wrap { grid-template-columns: 1fr 1fr; } footer .wrap > :first-child { grid-column: span 2; } }
+
+  /* ---------- Reveal on scroll ---------- */
+  .reveal { opacity: 0; transform: translateY(12px); transition: opacity .25s var(--ease), transform .25s var(--ease); }
+  .reveal.in { opacity: 1; transform: none; }
+
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .reveal { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="perch" viewBox="0 0 100 100">
+      <g fill="currentColor">
+        <ellipse cx="47" cy="57" rx="25" ry="20"/>
+        <circle cx="65" cy="41" r="14"/>
+        <path d="M77 36 L93 41 L77 46 Z"/>
+        <path d="M30 52 L13 20 Q12 16 16 15 L21 15 Q24 15 25 18 L40 46 Z"/>
+        <rect x="41" y="74" width="4" height="12"/>
+        <rect x="53" y="74" width="4" height="12"/>
+        <rect x="24" y="84" width="52" height="7" rx="3.5"/>
+      </g>
+      <rect x="66" y="35" width="5" height="8" rx="1" style="fill: var(--eye)"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></g></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></g></symbol>
+    <symbol id="i-arrow" viewBox="0 0 40 10"><path d="M0 5h36M32 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header" id="top">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Wren home">
+      <svg aria-hidden="true"><use href="#perch"/></svg>
+      <span class="wordmark">wren<i>_</i></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#start">Get started</a>
+      <a href="/releases/">Releases</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <div class="header-actions">
+      <a class="iconbtn gh" href="https://github.com/leangvakhim/wren" aria-label="Wren on GitHub"><svg><use href="#i-github"/></svg></a>
+      <button class="iconbtn" id="themeBtn" type="button" aria-label="Theme: follow the system"><svg><use href="#i-auto"/></svg></button>
+      <a class="btn btn-primary btn-sm" href="#download">Download</a>
+      <button class="iconbtn menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav"><svg><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <!-- ======================= HERO ======================= -->
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="wrap">
+      <div class="hero-grid">
+        <div>
+          <p class="eyebrow"><b>v{{version}}</b> · New: {{latest_title}}</p>
+          <h1 id="hero-title">Every coding agent you use, in one quiet window<span class="caret" aria-hidden="true"></span></h1>
+          <p class="lede">Wren is a small desktop app that runs the official <strong>Claude Code</strong>, <strong>Codex</strong> and <strong>Antigravity</strong> CLIs side by side, in up to four panes. Your logins stay with each CLI. Your chats stay on your computer.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" id="heroCta" href="#download"><svg><use href="#i-download"/></svg><span>Download for macOS</span></a>
+            <a class="btn btn-ghost" href="https://github.com/leangvakhim/wren"><svg><use href="#i-github"/></svg>Source on GitHub</a>
+          </div>
+          <p class="cta-note" id="heroNote">Free. Also for Windows and Linux.</p>
+        </div>
+        <ul class="facts" aria-label="Wren at a glance">
+          <li><span class="k">Runs</span><span class="v">Claude Code · Codex · Antigravity</span></li>
+          <li><span class="k">Panes</span><span class="v num">1 to 4, each with its own folder</span></li>
+          <li><span class="k">Accounts</span><span class="v">As many per AI as you like</span></li>
+          <li><span class="k">Wren server</span><span class="v">None</span></li>
+          <li><span class="k">Systems</span><span class="v">macOS 11+, Windows 10/11, Linux</span></li>
+        </ul>
+      </div>
+
+      <figure class="mock-stage" aria-label="A preview of the Wren app with four panes">
+        <div class="mock">
+          <div class="mock-bar">
+            <div class="lights" aria-hidden="true"><span></span><span></span><span></span></div>
+            <span class="mock-title"><svg aria-hidden="true"><use href="#perch"/></svg>Wren</span>
+            <div class="mock-tools">
+              <span class="seg-label" id="layoutLabel">Panes</span>
+              <div class="seg" role="group" aria-labelledby="layoutLabel" id="layoutSeg">
+                <button type="button" data-layout="1" aria-pressed="false">1</button>
+                <button type="button" data-layout="2" aria-pressed="false">2</button>
+                <button type="button" data-layout="3" aria-pressed="false">3</button>
+                <button type="button" data-layout="4" aria-pressed="true">4</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="panes" id="panes" data-layout="4">
+            <!-- Pane 1: Codex waiting for approval -->
+            <section class="pane" aria-label="Codex pane">
+              <div class="pane-head"><span class="dot codex"></span><span class="ai">Codex</span><span class="acct">Personal · GPT-6.2-Sol</span><span class="perm">Manual</span></div>
+              <div class="msgs">
+                <div class="you">Run the test suite and fix whatever is flaky.</div>
+                <div class="steps">
+                  <div class="steps-head" id="codexHead">
+                    <svg class="bird peck" aria-hidden="true"><use href="#perch"/></svg>
+                    <span id="codexWord">Waiting for your approval</span>
+                    <span class="t num" id="codexTimer">0:47</span>
+                  </div>
+                  <div class="steps-rows">
+                    <div class="step"><svg class="ok" width="14" height="14"><use href="#i-check"/></svg>Read a file <code>invoices.test.ts</code></div>
+                    <div class="step"><svg class="ok" width="14" height="14"><use href="#i-check"/></svg>Edited a file <code>clock.ts</code></div>
+                    <div class="step" id="codexRun" hidden><span>Ran a command</span> <code>npm test -- --runInBand</code><span class="run">running</span></div>
+                  </div>
+                </div>
+                <div class="approve" id="approveCard" role="group" aria-label="Approval request">
+                  <p class="q">Codex wants to run a command</p>
+                  <pre>npm test -- --runInBand</pre>
+                  <div class="acts">
+                    <button type="button" class="primary" data-decision="allow">Allow</button>
+                    <button type="button" data-decision="chat">Allow for this chat</button>
+                    <button type="button" data-decision="deny">Deny</button>
+                  </div>
+                </div>
+                <div class="ans" id="codexAnswer" hidden aria-live="polite"></div>
+              </div>
+              <div class="composer">
+                <div class="ph">Message Codex</div>
+                <div class="row"><span class="chip"><svg><use href="#i-plus"/></svg></span><span class="chip"><svg><use href="#i-folder"/></svg>billing-api</span>
+                  <span class="meters num" aria-label="Plan limits">5h <span class="mini"><i style="width:42%;background:#eb6834"></i></span> wk <span class="mini"><i style="width:18%;background:#eb6834"></i></span></span></div>
+              </div>
+            </section>
+
+            <!-- Pane 2: Claude Code, finished -->
+            <section class="pane" aria-label="Claude Code pane">
+              <div class="pane-head"><span class="dot claude"></span><span class="ai">Claude Code</span><span class="acct">Work · Opus 5.5 · High</span><span class="perm">Auto</span></div>
+              <div class="msgs">
+                <div class="you">Add rate limiting to the /invoices endpoint and cover it with tests.</div>
+                <div class="steps"><div class="steps-head">Worked for 2m 41s <span class="t">›</span></div></div>
+                <div class="ans">
+                  <p>Added a token-bucket limiter, 60 requests a minute per API key, in <code>middleware/rateLimit.ts</code> and wired it into <code>/invoices</code>.</p>
+                  <ul><li>429 responses carry <code>Retry-After</code></li><li>4 new tests; all 38 pass</li></ul>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="ph">Message Claude Code</div>
+                <div class="row"><span class="chip"><svg><use href="#i-plus"/></svg></span><span class="chip"><svg><use href="#i-folder"/></svg>billing-api</span>
+                  <span class="meters num" aria-label="Plan limits">5h <span class="mini"><i style="width:11%"></i></span> wk <span class="mini"><i style="width:23%"></i></span></span></div>
+              </div>
+            </section>
+
+            <!-- Pane 3: Antigravity writing docs -->
+            <section class="pane" aria-label="Antigravity pane">
+              <div class="pane-head"><span class="dot agy"></span><span class="ai">Antigravity</span><span class="acct">School · Gemini 3.1 Pro</span><span class="perm">Plan</span></div>
+              <div class="msgs">
+                <div class="you">Draft a migration guide from the v2 to the v3 API.</div>
+                <div class="steps"><div class="steps-head">Worked for 1m 05s <span class="t">›</span></div></div>
+                <div class="ans">
+                  <p><strong>Migrating to v3</strong></p>
+                  <p>Three changes cover most apps:</p>
+                  <ul><li>Swap <code>?page=</code> for <code>?after=</code></li><li>Read <code>amount_cents</code>, not <code>amount</code></li><li>Send the <code>Wren-Version</code> header</li></ul>
+                </div>
+              </div>
+              <div class="composer">
+                <div class="ph">Message Antigravity</div>
+                <div class="row"><span class="chip"><svg><use href="#i-plus"/></svg></span><span class="chip"><svg><use href="#i-folder"/></svg>docs-site</span></div>
+              </div>
+            </section>
+
+            <!-- Pane 4: Claude Code in Design mode -->
+            <section class="pane" aria-label="Claude Code pane in Design mode">
+              <div class="pane-head"><span class="dot claude"></span><span class="ai">Claude Code</span><span class="acct">Side project · Sonnet 5.5</span><span class="perm">Auto</span></div>
+              <div class="msgs">
+                <div class="you">Design a pricing page with a monthly / yearly toggle.</div>
+                <div class="steps"><div class="steps-head">Worked for 58s <span class="t">›</span></div></div>
+                <div class="card"><span class="thumb" aria-hidden="true"></span><span><span class="nm">pricing-page.jsx</span><br><span class="sub">Design · version 3 · opened in the panel</span></span></div>
+              </div>
+              <div class="composer">
+                <div class="ph">Message Claude Code</div>
+                <div class="row"><span class="chip"><svg><use href="#i-plus"/></svg>Design</span><span class="chip"><svg><use href="#i-folder"/></svg>studio-site</span></div>
+              </div>
+            </section>
+          </div>
+          <p class="mock-small-note">On a wide screen Wren shows up to four panes at once.</p>
+        </div>
+        <figcaption class="mock-caption">
+          <span>Try the 1 · 2 · 3 · 4 buttons</span>
+          <span>Answer Codex's request in the first pane</span>
+        </figcaption>
+      </figure>
+    </div>
+
+    <div class="works">
+      <div class="wrap">
+        <span class="label">Runs the official, unmodified CLIs</span>
+        <span class="cli"><span class="dot claude"></span>Claude Code <small>claude</small></span>
+        <span class="cli"><span class="dot codex"></span>Codex <small>codex</small></span>
+        <span class="cli"><span class="dot agy"></span>Antigravity CLI <small>agy</small></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= FEATURES ======================= -->
+  <section class="block" id="features" aria-labelledby="features-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">Features</p>
+          <h2 id="features-title">Made for long days with several agents.</h2>
+        </div>
+        <p>Wren doesn't replace the CLIs you trust. It gives them a calm place to work, keeps you in charge of what they run, and remembers everything locally.</p>
+      </div>
+
+      <div class="features">
+        <aside class="features-aside" aria-label="Feature list">
+          <ol class="toc" id="toc">
+            <li><a href="#f-panes"><span>01</span>Side by side</a></li>
+            <li><a href="#f-control"><span>02</span>You decide what runs</a></li>
+            <li><a href="#f-accounts"><span>03</span>Many accounts</a></li>
+            <li><a href="#f-limits"><span>04</span>Plan limits</a></li>
+            <li><a href="#f-switch"><span>05</span>Switch, keep the thread</a></li>
+            <li><a href="#f-steer"><span>06</span>Steer while it works</a></li>
+            <li><a href="#f-see"><span>07</span>See what it builds</a></li>
+            <li><a href="#f-phone"><span>08</span>From your phone</a></li>
+          </ol>
+        </aside>
+
+        <ol class="feature-list">
+          <li class="feature reveal" id="f-panes">
+            <span class="n">01</span>
+            <div>
+              <h3>Side by side, each in its own folder</h3>
+              <p>Up to four panes, each with its own AI, account, model and project folder. Claude Code can work on the API while Codex runs the tests and Antigravity writes the docs. Close one and the others keep their place.</p>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-control">
+            <span class="n">02</span>
+            <div>
+              <h3>You decide what runs</h3>
+              <p>Every pane has a permission mode, and you can change it while a task is running. Approval cards come up in the chat: allow once, allow for this chat, or deny.</p>
+            </div>
+            <div class="demo">
+              <div class="perm-demo">
+                <div class="seg" role="group" aria-label="Permission mode" id="permSeg">
+                  <button type="button" data-p="manual" aria-pressed="true">Manual</button>
+                  <button type="button" data-p="auto" aria-pressed="false">Auto</button>
+                  <button type="button" data-p="plan" aria-pressed="false">Plan</button>
+                  <button type="button" data-p="full" aria-pressed="false">Full access</button>
+                </div>
+                <p class="explain" id="permExplain" aria-live="polite"></p>
+              </div>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-accounts">
+            <span class="n">03</span>
+            <div>
+              <h3>Many accounts, no tricks</h3>
+              <p>Add work and personal accounts for each AI. Each one gets its own private profile and signs in through the CLI's own login, so Wren never sees a token. When an account hits its limit, Wren tells you and lets you pick another. It never switches by itself.</p>
+            </div>
+            <div class="demo accounts-demo" aria-label="Example accounts">
+              <span class="acct-pill"><span class="dot claude"></span>Work <span class="st">signed in</span></span>
+              <span class="acct-pill"><span class="dot claude"></span>Side project <span class="st">signed in</span></span>
+              <span class="acct-pill"><span class="dot codex"></span>Personal <span class="st">signed in</span></span>
+              <span class="acct-pill hit"><span class="dot codex"></span>Team <span class="st">⚠ limit reached</span></span>
+              <span class="acct-pill"><span class="dot agy"></span>School <span class="st">pending</span></span>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-limits">
+            <span class="n">04</span>
+            <div>
+              <h3>See your limits before you hit them</h3>
+              <p>The five-hour session and the weekly limit of every subscription, read from the CLIs themselves, with a warning at 80% and 95%. Tokens and an API-price estimate for every answer, by day, AI, account, model and folder.</p>
+            </div>
+            <div class="demo">
+              <div class="limits-demo" role="table" aria-label="Example plan limits">
+                <div class="lrow" role="row">
+                  <div class="who" role="rowheader">Claude · Work<small>Max plan</small></div>
+                  <div class="meter" role="cell"><div class="top"><span>Current session</span><b class="num">11% used</b></div><div class="bar"><i style="width:11%"></i></div><div class="reset">Resets at 3:10 PM</div></div>
+                  <div class="meter" role="cell"><div class="top"><span>This week</span><b class="num">23% used</b></div><div class="bar"><i style="width:23%"></i></div><div class="reset">Resets Tuesday 7:00 AM</div></div>
+                </div>
+                <div class="lrow" role="row">
+                  <div class="who" role="rowheader">Codex · Team<small>Plus plan</small></div>
+                  <div class="meter" role="cell"><div class="top"><span>Current session</span><b class="num">86% used</b></div><div class="bar"><i class="warn" style="width:86%"></i></div><div class="warnline">⚠ Close to the limit</div></div>
+                  <div class="meter" role="cell"><div class="top"><span>This week</span><b class="num">41% used</b></div><div class="bar"><i class="codex" style="width:41%"></i></div><div class="reset">Resets Friday 9:00 AM</div></div>
+                </div>
+              </div>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-switch">
+            <span class="n">05</span>
+            <div>
+              <h3>Switch, and keep the thread</h3>
+              <p>Move a chat to another account of the same AI and it carries on with the real session. Move it to another AI and Wren hands over a recap in the same conversation. Change the project folder without starting over.</p>
+            </div>
+            <div class="demo switch-demo">
+              <span class="node"><span class="dot claude"></span>Claude Code · Work</span>
+              <span class="arrow" aria-hidden="true">→</span>
+              <span class="node"><span class="dot claude"></span>Claude Code · Side project</span>
+              <span class="recap">same session, continued</span>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-steer">
+            <span class="n">06</span>
+            <div>
+              <h3>Steer while it works</h3>
+              <p>Pause a pane and its commands in place, and queue your next message. Edit any earlier message and continue from there. Answer the AI's questions in a real form instead of typing "1A, 2B". Get a notification when Wren is in the background and a pane needs you.</p>
+            </div>
+            <div class="demo keys">
+              <span><kbd>⌘</kbd> <kbd>P</kbd> Pause or resume this pane</span>
+              <span><kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>P</kbd> Pause all</span>
+              <span><kbd>\new</kbd> Fresh conversation</span>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-see">
+            <span class="n">07</span>
+            <div>
+              <h3>See what it builds, right next to the chat</h3>
+              <p>A browser panel in every pane, with a Code tab to read, copy and edit the page. <strong>Visualize</strong> turns an abstract idea into an animated page you can step through. <strong>Design</strong> mode makes UIs and web pages, keeps every version, and works fully offline.</p>
+            </div>
+          </li>
+
+          <li class="feature reveal" id="f-phone">
+            <span class="n">08</span>
+            <div>
+              <h3>Wren in your pocket <span class="tag">Preview</span></h3>
+              <p>Pair your phone with a QR code to approve requests, answer questions and start tasks while you're away from your desk. Everything is end-to-end encrypted. The relay only passes along messages it can't read.</p>
+            </div>
+          </li>
+        </ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= PRIVACY ======================= -->
+  <section class="block band" id="privacy" aria-labelledby="privacy-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow"><b>Privacy</b></p>
+          <h2 id="privacy-title">Your code goes to the AI you chose. Nothing comes to us.</h2>
+        </div>
+        <p>A model has to see your prompt to answer it, so that part goes to Anthropic, OpenAI or Google. Wren cuts everything else and keeps its own data on your computer.</p>
+      </div>
+
+      <div class="flow" aria-label="Where your data goes">
+        <div class="box mine"><h4>Wren</h4><p>Chats, accounts list, usage. Stored on this computer.</p></div>
+        <div class="link">drives<svg aria-hidden="true"><use href="#i-arrow"/></svg></div>
+        <div class="box"><h4>Official CLI</h4><p>claude, codex or agy, with its own login.</p></div>
+        <div class="link">prompts<svg aria-hidden="true"><use href="#i-arrow"/></svg></div>
+        <div class="box"><h4>The AI vendor</h4><p>Anthropic, OpenAI or Google.</p></div>
+      </div>
+
+      <ul class="promises">
+        <li><svg><use href="#i-check"/></svg><div><b>No Wren server, no account with us</b><span>There's nothing to sign up for and nothing to sync.</span></div></li>
+        <li><svg><use href="#i-check"/></svg><div><b>Tokens never touched</b><span>Sign-in runs each CLI's own flow. Wren never reads, stores or forwards a login.</span></div></li>
+        <li><svg><use href="#i-check"/></svg><div><b>Telemetry turned off</b><span>Non-essential traffic, error reports and feedback surveys are switched off in every CLI Wren starts.</span></div></li>
+        <li><svg><use href="#i-check"/></svg><div><b>Chats stay on your computer</b><span>Saved in Wren's private folder. Codex chats can stay out of Codex's own history too.</span></div></li>
+        <li><svg><use href="#i-check"/></svg><div><b>A guide to training opt-outs</b><span>Step-by-step pointers to each vendor's own setting.</span></div></li>
+        <li><svg><use href="#i-check"/></svg><div><b>Reset any time</b><span>One button removes Wren's data. Your CLIs and their logins stay as they were.</span></div></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- ======================= GET STARTED ======================= -->
+  <section class="block" id="start" aria-labelledby="start-title">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">Get started</p>
+          <h2 id="start-title">Running in five minutes.</h2>
+        </div>
+        <p>Install the CLIs you want, install Wren, then sign in from inside the app. You only need one of the three AIs to start.</p>
+      </div>
+
+      <ol class="steps-list">
+        <li>
+          <div>
+            <h3>Install a CLI</h3>
+            <p class="help">Any of them. You'll sign in from Wren later.</p>
+          </div>
+          <div>
+            <div class="tabs" role="tablist" aria-label="Choose a CLI" data-tabs="cli">
+              <button role="tab" type="button" id="t-claude" aria-controls="p-claude" aria-selected="true">Claude Code</button>
+              <button role="tab" type="button" id="t-codex" aria-controls="p-codex" aria-selected="false" tabindex="-1">Codex</button>
+              <button role="tab" type="button" id="t-agy" aria-controls="p-agy" aria-selected="false" tabindex="-1">Antigravity CLI</button>
+            </div>
+            <div role="tabpanel" id="p-claude" aria-labelledby="t-claude" tabindex="0">
+              <div class="term"><div style="flex:1;min-width:0"><span class="label">macOS and Linux</span><code>curl -fsSL https://claude.ai/install.sh | bash</code></div><button class="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
+              <div class="term"><div style="flex:1;min-width:0"><span class="label">Windows PowerShell</span><code>irm https://claude.ai/install.ps1 | iex</code></div><button class="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
+            </div>
+            <div role="tabpanel" id="p-codex" aria-labelledby="t-codex" tabindex="0" hidden>
+              <div class="term"><div style="flex:1;min-width:0"><span class="label">Any system, needs Node.js</span><code>npm install -g @openai/codex</code></div><button class="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
+            </div>
+            <div role="tabpanel" id="p-agy" aria-labelledby="t-agy" tabindex="0" hidden>
+              <div class="term"><div style="flex:1;min-width:0"><span class="label">macOS and Linux</span><code>curl -fsSL https://antigravity.google/cli/install.sh | bash</code></div><button class="copy" type="button"><svg><use href="#i-copy"/></svg><span>Copy</span></button></div>
+            </div>
+          </div>
+        </li>
+        <li>
+          <div>
+            <h3>Install Wren</h3>
+            <p class="help">One file for your computer. Updates arrive by themselves after that.</p>
+          </div>
+          <div><a class="btn btn-ghost" href="#download"><svg><use href="#i-download"/></svg>Choose your download</a></div>
+        </li>
+        <li>
+          <div>
+            <h3>Add an account and sign in</h3>
+            <p class="help">Open Accounts, add one, press Sign in. The CLI's own login opens in your browser.</p>
+          </div>
+          <div class="signin-mock" aria-label="Example of the Accounts window">
+            <div class="row"><span class="dot claude"></span><span class="who">Work<small>Claude Code · you@company.com</small></span><span class="badge ok">Signed in</span></div>
+            <div class="row"><span class="dot codex"></span><span class="who">Personal<small>Codex · Waiting for the browser…</small></span><span class="badge pend">Signing in</span></div>
+            <div class="row"><span class="dot agy"></span><span class="who">This computer's login<small>Antigravity · already signed in on this Mac</small></span><span class="badge ok">Signed in</span></div>
+          </div>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- ======================= DOWNLOAD ======================= -->
+  <section class="block" id="download" aria-labelledby="download-title" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">Download · <span class="num">v{{version}}</span></p>
+          <h2 id="download-title">Get Wren.</h2>
+        </div>
+        <p id="dlLead">Free. Pick the file for your computer.</p>
+      </div>
+
+      <div class="dl">
+        <div>
+          <div class="tabs" role="tablist" aria-label="Choose your system" data-tabs="os">
+            <button role="tab" type="button" id="t-mac" aria-controls="p-mac" aria-selected="true">macOS</button>
+            <button role="tab" type="button" id="t-win" aria-controls="p-win" aria-selected="false" tabindex="-1">Windows</button>
+            <button role="tab" type="button" id="t-linux" aria-controls="p-linux" aria-selected="false" tabindex="-1">Linux</button>
+          </div>
+          <div role="tabpanel" id="p-mac" aria-labelledby="t-mac" tabindex="0">
+            <ul class="files">
+              <li class="file"><span class="what">Apple Silicon (M1 or newer)<span class="rec">Most Macs</span></span><span class="fn" data-file="Wren_{v}_aarch64.dmg"></span><a class="btn btn-primary" data-href="Wren_{v}_aarch64.dmg"><svg><use href="#i-download"/></svg>Download</a></li>
+              <li class="file"><span class="what">Intel</span><span class="fn" data-file="Wren_{v}_x64.dmg"></span><a class="btn btn-ghost" data-href="Wren_{v}_x64.dmg"><svg><use href="#i-download"/></svg>Download</a></li>
+            </ul>
+          </div>
+          <div role="tabpanel" id="p-win" aria-labelledby="t-win" tabindex="0" hidden>
+            <ul class="files">
+              <li class="file"><span class="what">Windows 10 and 11<span class="rec">Installer</span></span><span class="fn" data-file="Wren_{v}_x64-setup.exe"></span><a class="btn btn-primary" data-href="Wren_{v}_x64-setup.exe"><svg><use href="#i-download"/></svg>Download</a></li>
+              <li class="file"><span class="what">MSI package</span><span class="fn" data-file="Wren_{v}_x64_en-US.msi"></span><a class="btn btn-ghost" data-href="Wren_{v}_x64_en-US.msi"><svg><use href="#i-download"/></svg>Download</a></li>
+            </ul>
+          </div>
+          <div role="tabpanel" id="p-linux" aria-labelledby="t-linux" tabindex="0" hidden>
+            <ul class="files">
+              <li class="file"><span class="what">Any distribution<span class="rec">AppImage</span></span><span class="fn" data-file="Wren_{v}_amd64.AppImage"></span><a class="btn btn-primary" data-href="Wren_{v}_amd64.AppImage"><svg><use href="#i-download"/></svg>Download</a></li>
+              <li class="file"><span class="what">Debian and Ubuntu</span><span class="fn" data-file="Wren_{v}_amd64.deb"></span><a class="btn btn-ghost" data-href="Wren_{v}_amd64.deb"><svg><use href="#i-download"/></svg>Download</a></li>
+              <li class="file"><span class="what">Fedora and openSUSE</span><span class="fn" data-file="Wren-{v}-1.x86_64.rpm"></span><a class="btn btn-ghost" data-href="Wren-{v}-1.x86_64.rpm"><svg><use href="#i-download"/></svg>Download</a></li>
+            </ul>
+          </div>
+          <a class="more-link" href="https://github.com/leangvakhim/wren/releases/latest">All files and checksums on GitHub →</a>
+        </div>
+
+        <div>
+          <div class="note mobile-note" id="mobileNote">
+            <h3>Wren is a desktop app</h3>
+            <ol style="list-style:none;padding:0"><li>Open this page on your Mac, Windows or Linux computer to download it. You can pair your phone with Wren afterwards.</li></ol>
+          </div>
+          <div class="note" data-os-note="mac">
+            <h3>Opening it the first time on a Mac</h3>
+            <ol>
+              <li>Drag <b>Wren</b> into <b>Applications</b> and open it.</li>
+              <li>macOS says it can't check the app. Click <b>Done</b>.</li>
+              <li>Go to <b>System Settings → Privacy &amp; Security</b> and click <b>Open Anyway</b> next to Wren.</li>
+            </ol>
+          </div>
+          <div class="note" data-os-note="win" hidden>
+            <h3>If Windows shows a warning</h3>
+            <ol>
+              <li>Run the setup file.</li>
+              <li>On <b>"Windows protected your PC"</b>, click <b>More info</b>, then <b>Run anyway</b>.</li>
+            </ol>
+          </div>
+          <div class="note" data-os-note="linux" hidden>
+            <h3>Installing on Linux</h3>
+            <ol>
+              <li>AppImage: <code>chmod +x Wren_*.AppImage</code>, then run it.</li>
+              <li>Debian/Ubuntu: <code>sudo apt install ./Wren_*.deb</code></li>
+              <li>Fedora: <code>sudo dnf install ./Wren-*.rpm</code></li>
+            </ol>
+          </div>
+          <div class="note">
+            <h3>Why the warning?</h3>
+            <ol style="list-style:none;padding:0"><li>Wren is built in the open on GitHub and isn't signed with a paid developer certificate yet. You only confirm once; updates install without asking again.</li></ol>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= CHANGELOG ======================= -->
+  <section class="block" id="changelog" aria-labelledby="log-title" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">What's new</p>
+          <h2 id="log-title">A new version most weeks.</h2>
+        </div>
+        <p>Wren checks for updates when it opens and shows what changed before it installs anything.</p>
+      </div>
+      <ol class="log">
+<!-- build:latest-releases -->
+      </ol>
+      <a class="more-link" href="/releases/">All release notes →</a>
+    </div>
+  </section>
+
+  <!-- ======================= FAQ ======================= -->
+  <section class="block" id="faq" aria-labelledby="faq-title" style="padding-top:0">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <p class="eyebrow">FAQ</p>
+          <h2 id="faq-title">Good questions.</h2>
+        </div>
+        <p>Something else? Open an issue on GitHub.</p>
+      </div>
+      <div class="faq">
+        <details>
+          <summary>Is Wren free?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>Yes. Wren itself costs nothing. You use your own Claude, ChatGPT or Google subscription, or API keys, through each CLI.</p></div>
+        </details>
+        <details>
+          <summary>Does Wren see my code or my logins?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>Wren shows what the CLI sends back and saves your chats on your computer. Your code goes from the CLI to the AI vendor, never to a Wren server, because there isn't one.</p><p>Logins are handled entirely by each CLI's own sign-in. Wren never reads or stores a token.</p></div>
+        </details>
+        <details>
+          <summary>How does it count against my Claude subscription?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>Wren runs Claude Code in its headless mode. On Claude subscriptions that draws from the monthly Agent SDK credit rather than your normal interactive usage. The Usage window shows tokens and an API-price estimate for every answer.</p></div>
+        </details>
+        <details>
+          <summary>Will Wren switch accounts when I hit a limit?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>Not by itself. Wren tells you the limit was reached and when it resets. You can pick another account, move the chat to another AI with a recap, or let Wren wait and continue at reset time.</p></div>
+        </details>
+        <details>
+          <summary>Why does my Mac say it can't open Wren?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>Wren isn't notarized by Apple yet. Open it once with <b>System Settings → Privacy &amp; Security → Open Anyway</b>. You won't be asked again, including after updates.</p></div>
+        </details>
+        <details>
+          <summary>Can I use Wren from my phone?<svg><use href="#i-plus"/></svg></summary>
+          <div class="a"><p>The phone link is in preview. Once paired, your phone can approve requests, answer questions, message open panes and start new tasks. Messages are end-to-end encrypted between your phone and your computer.</p></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="final" aria-labelledby="final-title">
+    <div class="wrap">
+      <h2 id="final-title">Give your agents a quiet place to work.</h2>
+      <div class="cta-row" style="margin-top:0">
+        <a class="btn btn-primary" href="#download"><svg><use href="#i-download"/></svg>Download Wren</a>
+        <a class="btn btn-ghost" href="https://github.com/leangvakhim/wren"><svg><use href="#i-github"/></svg>GitHub</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <div>
+      <a class="brand" href="#top" aria-label="Back to top"><svg aria-hidden="true"><use href="#perch"/></svg><span class="wordmark">wren<i>_</i></span></a>
+      <p class="fine">Wren is an independent project. It isn't affiliated with Anthropic, OpenAI or Google. Claude Code, Codex and Antigravity are their owners' trademarks.</p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <ul><li><a href="#features">Features</a></li><li><a href="#privacy">Privacy</a></li><li><a href="#download">Download</a></li><li><a href="#changelog">What's new</a></li><li><a href="/releases/">All releases</a></li></ul>
+    </div>
+    <div>
+      <h4>Help</h4>
+      <ul><li><a href="#start">Get started</a></li><li><a href="#faq">FAQ</a></li><li><a href="https://github.com/leangvakhim/wren/issues">Report a problem</a></li></ul>
+    </div>
+    <div>
+      <h4>Source</h4>
+      <ul><li><a href="https://github.com/leangvakhim/wren">GitHub</a></li><li><a href="https://github.com/leangvakhim/wren/releases">Releases</a></li><li>© <span id="year">2026</span> Leang Vakhim</li></ul>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const VERSION = '{{version}}';
+  const REPO = 'https://github.com/leangvakhim/wren';
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ---------- Theme: system -> light -> dark ----------
+  const themeBtn = $('#themeBtn');
+  const themes = [
+    { id: 'system', icon: '#i-auto', label: 'Theme: follow the system' },
+    { id: 'light', icon: '#i-sun', label: 'Theme: light' },
+    { id: 'dark', icon: '#i-moon', label: 'Theme: dark' },
+  ];
+  let theme = 'system';
+  try { theme = localStorage.getItem('wren.site.theme') || 'system'; } catch {}
+  function applyTheme() {
+    const t = themes.find(x => x.id === theme) || themes[0];
+    if (t.id === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', t.id);
+    themeBtn.setAttribute('aria-label', t.label + '. Click to change.');
+    themeBtn.title = t.label;
+    themeBtn.querySelector('use').setAttribute('href', t.icon);
+  }
+  themeBtn.addEventListener('click', () => {
+    const i = themes.findIndex(x => x.id === theme);
+    theme = themes[(i + 1) % themes.length].id;
+    try { localStorage.setItem('wren.site.theme', theme); } catch {}
+    applyTheme();
+  });
+  applyTheme();
+
+  // ---------- Header: border on scroll, mobile menu ----------
+  const header = $('.site-header');
+  const onScroll = () => header.classList.toggle('scrolled', scrollY > 8);
+  addEventListener('scroll', onScroll, { passive: true }); onScroll();
+  const menuBtn = $('#menuBtn'), nav = $('#nav');
+  menuBtn.addEventListener('click', () => {
+    const open = nav.classList.toggle('open');
+    menuBtn.setAttribute('aria-expanded', String(open));
+    menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  });
+  nav.addEventListener('click', e => { if (e.target.closest('a')) { nav.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); } });
+  addEventListener('keydown', e => { if (e.key === 'Escape' && nav.classList.contains('open')) { nav.classList.remove('open'); menuBtn.setAttribute('aria-expanded', 'false'); menuBtn.focus(); } });
+
+  // ---------- Mock: layout buttons ----------
+  const panes = $('#panes');
+  $$('#layoutSeg button').forEach(b => b.addEventListener('click', () => {
+    panes.dataset.layout = b.dataset.layout;
+    $$('#layoutSeg button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  }));
+
+  // ---------- Mock: Codex timer + approval ----------
+  let secs = 47, waiting = true, finished = false;
+  const timer = $('#codexTimer');
+  const fmt = s => Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  setInterval(() => { if (!finished) { secs++; timer.textContent = fmt(secs); } }, 1000);
+  const words = ['Pecking', 'Foraging', 'Figuring', 'Nesting', 'Scouting', 'Gathering twigs'];
+  let wi = 0;
+  setInterval(() => { if (!waiting && !finished) { wi = (wi + 1) % words.length; $('#codexWord').textContent = words[wi] + '…'; } }, 3000);
+
+  const card = $('#approveCard'), answer = $('#codexAnswer'), runRow = $('#codexRun');
+  card.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-decision]');
+    if (!btn) return;
+    const d = btn.dataset.decision;
+    waiting = false;
+    card.classList.add('done');
+    card.innerHTML = d === 'deny'
+      ? '<span>Denied · <code>npm test -- --runInBand</code></span>'
+      : '<span>' + (d === 'chat' ? 'Allowed for this chat' : 'Allowed') + ' · <code>npm test -- --runInBand</code></span>';
+    if (d === 'deny') {
+      finish('Understood, I won\'t run the suite. The flaky test was <code>invoices.test.ts › due date</code>: it read the real clock. I switched it to the fake clock in <code>clock.ts</code>, so you can run it yourself when ready.');
+      return;
+    }
+    $('#codexWord').textContent = 'Pecking…';
+    runRow.hidden = false;
+    setTimeout(() => {
+      runRow.querySelector('.run').remove();
+      runRow.insertAdjacentHTML('afterbegin', '<svg class="ok" width="14" height="14"><use href="#i-check"/></svg>');
+      finish('Fixed. <code>invoices.test.ts › due date</code> read the real clock and failed near midnight. It now uses the fake clock. The suite passed 5 runs in a row: <strong>38 passed</strong>.');
+    }, reduce ? 0 : 1400);
+  });
+  function finish(html) {
+    finished = true;
+    const head = $('#codexHead');
+    head.innerHTML = 'Worked for ' + Math.floor(secs / 60) + 'm ' + String(secs % 60).padStart(2, '0') + 's <span class="t">›</span>';
+    head.nextElementSibling.hidden = true;
+    answer.hidden = false;
+    answer.innerHTML = '<p>' + html + '</p>';
+  }
+
+  // ---------- Permission demo ----------
+  const permText = {
+    manual: '<b>Manual.</b> The AI asks before it runs a command or edits a file. You allow it once, for this chat, or deny it.',
+    auto: '<b>Auto.</b> Edits and safe commands go ahead. Anything risky is refused, so the task never stops to wait for you.',
+    plan: '<b>Plan.</b> The AI reads and thinks, then shows a plan. Nothing changes until you press Start.',
+    full: '<b>Full access.</b> Everything runs without asking. Best for throwaway folders and sandboxes.',
+  };
+  const permExplain = $('#permExplain');
+  function setPerm(p) {
+    $$('#permSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === p)));
+    permExplain.innerHTML = permText[p];
+  }
+  $$('#permSeg button').forEach(b => b.addEventListener('click', () => setPerm(b.dataset.p)));
+  setPerm('manual');
+
+  // ---------- Tabs (ARIA tabs with arrow keys) ----------
+  function selectTab(list, tab, focus) {
+    $$('[role="tab"]', list).forEach(t => {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on));
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) tab.focus();
+    if (list.dataset.tabs === 'os') {
+      const os = tab.id.slice(2);
+      $$('[data-os-note]').forEach(n => n.hidden = n.dataset.osNote !== os);
+    }
+  }
+  $$('[role="tablist"]').forEach(list => {
+    const tabs = $$('[role="tab"]', list);
+    tabs.forEach((t, i) => {
+      t.addEventListener('click', () => selectTab(list, t));
+      t.addEventListener('keydown', e => {
+        let j = null;
+        if (e.key === 'ArrowRight') j = (i + 1) % tabs.length;
+        if (e.key === 'ArrowLeft') j = (i - 1 + tabs.length) % tabs.length;
+        if (e.key === 'Home') j = 0;
+        if (e.key === 'End') j = tabs.length - 1;
+        if (j !== null) { e.preventDefault(); selectTab(list, tabs[j], true); }
+      });
+    });
+  });
+
+  // ---------- Download links + OS detection ----------
+  $$('[data-file]').forEach(el => el.textContent = el.dataset.file.replace('{v}', VERSION));
+  $$('[data-href]').forEach(el => {
+    const name = el.dataset.href.replace('{v}', VERSION);
+    el.href = REPO + '/releases/download/v' + VERSION + '/' + name;
+    el.setAttribute('aria-label', 'Download ' + name);
+  });
+  const ua = navigator.userAgent;
+  const plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  const mobile = /iPhone|iPad|iPod|Android/i.test(ua) || (navigator.userAgentData && navigator.userAgentData.mobile);
+  let os = 'mac';
+  if (/win/i.test(plat) || /Windows/.test(ua)) os = 'win';
+  else if (/linux|x11|cros/i.test(plat) || /Linux|X11/.test(ua)) os = 'linux';
+  const names = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
+  const osList = $('[data-tabs="os"]');
+  selectTab(osList, $('#t-' + os));
+  const ctaText = $('#heroCta span');
+  if (mobile) {
+    ctaText.textContent = 'Download for desktop';
+    $('#heroNote').textContent = 'Wren runs on macOS, Windows and Linux.';
+    $('#mobileNote').style.display = 'block';
+  } else {
+    ctaText.textContent = 'Download for ' + names[os];
+    $('#heroNote').textContent = 'Free. Also for ' + Object.entries(names).filter(([k]) => k !== os).map(([, v]) => v).join(' and ') + '.';
+    $('#t-' + os).insertAdjacentHTML('beforeend', '<span class="rec">Yours</span>');
+  }
+
+  // ---------- Copy buttons ----------
+  async function copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; }
+    catch {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch {}
+      ta.remove(); return ok;
+    }
+  }
+  $$('.copy').forEach(btn => btn.addEventListener('click', async () => {
+    const text = btn.parentElement.querySelector('code').textContent;
+    const ok = await copy(text);
+    const label = btn.querySelector('span');
+    btn.classList.toggle('done', ok);
+    label.textContent = ok ? 'Copied' : 'Press ⌘C';
+    btn.querySelector('use').setAttribute('href', ok ? '#i-check' : '#i-copy');
+    setTimeout(() => { btn.classList.remove('done'); label.textContent = 'Copy'; btn.querySelector('use').setAttribute('href', '#i-copy'); }, 2000);
+  }));
+
+  // ---------- Feature index highlight + reveal ----------
+  const tocLinks = $$('#toc a');
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(entries => entries.forEach(en => {
+      if (en.isIntersecting) {
+        en.target.classList.add('in');
+        tocLinks.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
+      }
+    }), { rootMargin: '-35% 0px -55% 0px' });
+    const reveal = new IntersectionObserver(entries => entries.forEach(en => { if (en.isIntersecting) { en.target.classList.add('in'); reveal.unobserve(en.target); } }), { rootMargin: '0px 0px -10% 0px' });
+    $$('.feature').forEach(f => { io.observe(f); reveal.observe(f); });
+  } else {
+    $$('.reveal').forEach(el => el.classList.add('in'));
+  }
+
+  $('#year').textContent = new Date().getFullYear();
+})();
+</script>
+</body>
+</html>

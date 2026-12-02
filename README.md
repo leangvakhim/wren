@@ -86,17 +86,31 @@ npm run tauri build    # macOS: .app and .dmg in src-tauri/target/release/bundle
 The Mac build is ad-hoc signed (free, no Apple Developer account). On another
 Mac, the first launch needs System Settings → Privacy & Security → "Open Anyway".
 
+## CI/CD
+
+| Workflow | Runs on | Does |
+|---|---|---|
+| `ci.yml` (**CI**) | every push and pull request to `main` that touches the app (not `website/`, `designs/` or `.md` files) | svelte-check (app + phone), UI builds, checks that the committed phone page and design runtime are up to date, JS tests (limits, relay), `cargo clippy -D warnings` + `cargo test` on Linux, `cargo clippy` on macOS and Windows. On `main`, if everything passes and the version is new: tags it and starts the release. |
+| `release.yml` | called by CI (or a `v*` tag pushed by hand, or Run workflow) | builds the 4 installers, then **publishes** the release once all four succeeded and starts the website update |
+| `website.yml` | changes to `website/` or `CHANGELOG.md`, a published release, or Run workflow | builds the website and uploads it ([website/deploy.md](website/deploy.md)) |
+
 ## Release for macOS, Windows and Linux
 
-`.github/workflows/release.yml` builds Wren on GitHub for Apple Silicon and Intel
-Macs, Windows and Linux, and puts the installers on a **draft** GitHub release.
+1. Add a `## <version>` section at the top of `CHANGELOG.md` (format at the top
+   of that file).
+2. Set the new version in the 5 version files: `src-tauri/tauri.conf.json`,
+   `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`.
+3. Commit and `git push`. That's all:
+   - **CI** runs the checks. The version files must agree, and the new version
+     needs its CHANGELOG section, or CI stops with a message saying what's missing.
+   - When everything passes, CI tags the commit `v<version>` and starts **release**.
+   - After the four builds (about 15–25 min) the release is **published**:
+     installed copies see the update and the website shows the new version.
+     If a build fails, the release stays a draft and nothing is published. Fix
+     the problem, then use **Re-run failed jobs** on that run.
 
-1. Set the new version in `src-tauri/tauri.conf.json` (and `package.json`,
-   `src-tauri/Cargo.toml`).
-2. Commit, then push a matching tag: `git tag v0.1.0 && git push origin v0.1.0`
-   (or run the workflow by hand: GitHub → Actions → release → Run workflow).
-3. When the four builds finish (about 15–25 min), open GitHub → Releases, check
-   the draft and press **Publish release**.
+Don't tag by hand any more (it still works, but CI does it for you). Pushing
+commits that don't change the version never releases anything.
 
 Files: macOS `Wren_<v>_aarch64.dmg` / `Wren_<v>_x64.dmg`, Windows
 `Wren_<v>_x64-setup.exe` / `.msi`, Linux `.AppImage` / `.deb` / `.rpm`.
@@ -120,6 +134,15 @@ Updates are signed. One-time setup (already done for this repo):
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
 Copies of 0.1.0 have no updater: install 0.1.1 by hand once.
+
+## Website
+
+<https://wren.leangvakhim.com> (home + `/releases/`) is built from `website/src`
+by `node website/build.mjs`. The build takes the version, the download links and
+the release notes from `CHANGELOG.md` and the latest **published** GitHub release.
+`.github/workflows/website.yml` uploads it after every change to `website/` or
+`CHANGELOG.md`, and whenever a release is published. Server setup, secrets and
+everyday use: [website/deploy.md](website/deploy.md).
 
 ## Using Wren
 

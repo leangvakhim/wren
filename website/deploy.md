@@ -1,0 +1,370 @@
+# Deploy the Wren website to `wren.leangvakhim.com`
+
+A step-by-step guide for **this** setup. Do the parts in order. Each step shows the command, what you should see, and what to do if it goes wrong.
+
+| | |
+|---|---|
+| Server | The same Contabo VPS as Sitelet: **Ubuntu 24.04**, IP **`169.58.206.89`**, user **`vakhim`** |
+| Address | **`https://wren.leangvakhim.com/`** (home) and **`/releases/`** (every release) |
+| DNS | Cloudflare, **DNS only (grey cloud)** to start. The orange proxy is [Part 8](#part-8--later-turn-on-cloudflares-proxy-orange-cloud). |
+| HTTPS | Free Let's Encrypt certificate, renewed automatically |
+| Files | Static pages (no app, no database) in `/var/www/wren`, served by the Nginx that already serves Sitelet |
+| Source | The public repo `leangvakhim/wren`, folder `website/` |
+| Updates | Automatic: GitHub Actions builds the site and uploads it after every change, and when you publish a Wren release |
+
+Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in this guide changes it.
+
+**How to read this guide**
+
+- 💻 **Mac**: run it in Terminal on your Mac.
+- 🖥️ **Server**: run it on the server, after `ssh vakhim@169.58.206.89`.
+- **Check the prompt before you paste:** `(base) user@MacBook-Air-7 ~ %` is your **Mac**, `vakhim@vmi…:~$` is the **server**. Type `exit` to go back to the Mac.
+- **Never put `sudo` in front of Mac commands.**
+- Replace **`YOUR_EMAIL`** with your email everywhere (Let's Encrypt sends certificate warnings there).
+- Lines starting with `#` inside a code block are comments. You don't need to type them.
+
+**Progress** (tick as you go):
+
+- [ ] Part 0: checks before you start
+- [ ] Part 1: website previewed and pushed to GitHub
+- [ ] Part 2: Cloudflare DNS record
+- [ ] Part 3: Wren repo cloned on the server
+- [ ] Part 4: server set up, HTTPS works
+- [ ] Part 5: GitHub secrets and variables
+- [ ] Part 6: first deploy, site checked
+- [ ] Part 7: (read once) updating the site and releasing Wren
+- [ ] Part 8 (later): Cloudflare proxy
+
+---
+
+## What's in the repo
+
+| Path | What it is |
+|---|---|
+| `website/src/index.html` | The home page (from the design `designs/wren-website.html`) |
+| `website/src/releases/index.html` | The release notes page (from `designs/wren-releases.html`) |
+| `website/src/404.html`, `favicon.svg`, `robots.txt`, `sitemap.xml` | Not-found page, icon, and files for search engines |
+| `website/build.mjs` | Builds `website/dist/`: fills in the latest version, the download links and the release list from `CHANGELOG.md` and GitHub |
+| `website/deploy/setup-server.sh` | One-time server setup (Part 4) |
+| `website/deploy/nginx/wren-site.conf` | The Nginx site the setup script installs |
+| `.github/workflows/website.yml` | Builds and uploads the site (Parts 5–7) |
+| `CHANGELOG.md` | Now also gives each release a title and New / Improved / Fixed groups (format at the top of the file) |
+
+> From now on the real website is `website/src/`. The files in `designs/` stay as drafts. If you change a design in Wren's Design mode, ask for the same change in `website/src/` too, or copy it over.
+
+---
+
+## Part 0 — Before you start
+
+### 0.1 Have these ready
+
+- [ ] 💻 `ssh vakhim@169.58.206.89` logs you in (same as for Sitelet).
+- [ ] Access to the **Cloudflare dashboard** for `leangvakhim.com`.
+- [ ] Admin access to the GitHub repo **`leangvakhim/wren`** (Settings tab visible).
+- [ ] **Node.js** on the Mac (`node -v` shows 18 or newer; you have 22).
+
+### 0.2 🖥️ Check the firewall once
+
+This decides whether the Wren record can start **grey** like Sitelet did.
+
+```bash
+ssh vakhim@169.58.206.89
+sudo ufw status
+exit
+```
+
+- ✅ **`80/tcp` and `443/tcp` show `ALLOW` from `Anywhere`**: the normal case. Follow the guide as written.
+- ⚠️ **80/443 are allowed only from many Cloudflare addresses** (you did Sitelet's Part 13.6): Let's Encrypt and visitors can't reach a grey record. Then:
+  - in Part 2, make the record **orange** (proxied) instead of grey;
+  - in Part 4, add `--cloudflare-proxy` to the setup command;
+  - check that Cloudflare → **SSL/TLS** → **Overview** is **Full (strict)** (Sitelet's Part 13.1 set it).
+
+---
+
+## Part 1 — 💻 Preview the website and push it to GitHub
+
+### 1.1 Build and look at it on your Mac
+
+```bash
+cd ~/Desktop/p/wren
+node website/build.mjs
+python3 -m http.server 8080 -d website/dist
+```
+
+✅ The build prints `Built website/dist: latest 0.2.6 (…), 18 releases, 64 changes.`
+Open <http://localhost:8080> and <http://localhost:8080/releases/>. Press `Ctrl+C` in Terminal when you're done.
+
+> `website/dist/` is the built site. It's in `.gitignore`, because GitHub builds it again for every deploy.
+>
+> `designs/` (the drafts and Wren's saved versions of them) isn't needed for the website. Add it too (`git add designs`) only if you want the drafts in the public repo.
+
+### 1.2 Commit and push
+
+```bash
+git status                       # lists website/, CHANGELOG.md, .github/, .gitignore, README.md, claude.md (and designs/)
+git add website .github CHANGELOG.md .gitignore README.md claude.md
+git commit -m "Website for wren.leangvakhim.com, CI/CD"
+git push
+```
+
+✅ On GitHub → **Actions** → **Website**, a run turns green. Its **Upload to the server** and **Check the live site** steps are grey (skipped). That's expected: uploads stay off until Part 5.
+
+> **CI** runs too (the app checks, about 10–15 minutes). It doesn't release anything, because 0.2.6 is already released. A new release only starts when you bump the version (Part 7.2).
+
+---
+
+## Part 2 — Point `wren.leangvakhim.com` at the server (Cloudflare)
+
+1. Open <https://dash.cloudflare.com> → **leangvakhim.com** → **DNS** → **Records** → **Add record**.
+2. Fill it in exactly like this:
+
+   | Field | Value |
+   |---|---|
+   | Type | `A` |
+   | Name | `wren` |
+   | IPv4 address | `169.58.206.89` |
+   | Proxy status | **OFF**: click the orange cloud so it turns **grey** ("DNS only"). (Orange only if Part 0.2 told you so.) |
+   | TTL | Auto |
+
+3. **Save**.
+
+> Don't add an `AAAA` (IPv6) record, same as for Sitelet.
+>
+> The phone link's relay (`remote.wren.leangvakhim.com`) is a separate, later decision. This guide doesn't need it.
+
+**💻 Check** (after a minute or two):
+
+```bash
+dig +short wren.leangvakhim.com
+```
+
+✅ Exactly `169.58.206.89` (grey). With an orange record you see `104.x` / `172.x` addresses instead, which is right in that case.
+❌ Nothing yet? Wait a few minutes and try again.
+
+---
+
+## Part 3 — 🖥️ Get the Wren repo onto the server
+
+The repo is public, so no deploy key is needed (unlike Sitelet).
+
+```bash
+ssh vakhim@169.58.206.89
+git clone https://github.com/leangvakhim/wren.git ~/wren
+ls ~/wren/website/deploy
+```
+
+✅ `nginx  setup-server.sh`
+❌ `destination path '/home/vakhim/wren' already exists`: update it instead with `cd ~/wren && git pull`.
+
+> The server only needs the repo for the setup script and the Nginx file. The website itself arrives from GitHub Actions in Part 6.
+
+---
+
+## Part 4 — 🖥️ Set up the server (once)
+
+Still on the server, as `vakhim`:
+
+```bash
+cd ~/wren
+sudo bash website/deploy/setup-server.sh wren.leangvakhim.com YOUR_EMAIL
+```
+
+(Orange record from Part 0.2? Use `sudo bash website/deploy/setup-server.sh --cloudflare-proxy wren.leangvakhim.com YOUR_EMAIL`.)
+
+It takes about a minute and goes through five steps:
+
+1. **Packages**: Nginx, Certbot and rsync. They're already there for Sitelet, so nothing is installed.
+2. **User `wren-web` and `/var/www/wren`**: a separate user with no password, which owns the website files. A placeholder page goes in first.
+3. **HTTPS certificate**: checks the DNS, then gets a Let's Encrypt certificate in "webroot" mode. Certbot's automatic renewal (already running for Sitelet) also renews this one and reloads Nginx.
+4. **Nginx site** `/etc/nginx/sites-available/wren-site`: listens on `169.58.206.89:443`. Tailscale keeps `100.76.125.5:443` for agentdesk, and Sitelet keeps its own site. If Nginx refuses the new file, the script puts back the previous one, so Sitelet is never left broken.
+5. **Upload key for GitHub**: makes an SSH key that can **only** upload files into `/var/www/wren`. It can't open a shell, run commands, read files, or write anywhere else.
+
+✅ It ends with **`==> Done. Now add these on GitHub`** and prints:
+
+- a **private key** between two dashed lines,
+- **`WEBSITE_KNOWN_HOSTS`** lines starting with `169.58.206.89 ssh-…`,
+- the **variables** for Part 5.
+
+**Leave this terminal open** until Part 5 is done. The private key is printed **once** and not kept on the server. If you lose it, run the command again with `--new-key` added; the old key then stops working.
+
+❌ **`… doesn't resolve yet`** / **`points to 104.x…`**: see Part 2 (wait for DNS, or make the cloud grey). Then run the same command again.
+❌ **`Certbot failed`**: DNS isn't ready, the cloud is orange without `--cloudflare-proxy`, or port 80 is blocked (`sudo ufw status`). Fix it and run the command again.
+❌ **`answered '000' instead of 200`** or **`Nginx doesn't accept…`**: run `sudo nginx -t` and `sudo tail -n 20 /var/log/nginx/error.log`, then see [Troubleshooting](#troubleshooting).
+
+### 4.1 🖥️ Check
+
+```bash
+curl -s https://wren.leangvakhim.com/ | head -3            # ✅ the placeholder page ("Wren's website is on its way")
+sudo certbot renew --dry-run                                # ✅ "Congratulations, all simulated renewals succeeded" (also lists Sitelet's)
+curl -sI https://sitelet.leangvakhim.com/admin/ | head -1   # ✅ Sitelet still answers (a 303 line)
+sudo ss -tlnp | grep ':443'                                 # ✅ 169.58.206.89:443 (nginx) and 100.76.125.5:443 (tailscaled)
+```
+
+Open <https://wren.leangvakhim.com> in your browser too. ✅ The placeholder page with a padlock.
+
+---
+
+## Part 5 — Add the secrets and variables on GitHub
+
+Open <https://github.com/leangvakhim/wren> → **Settings** → **Secrets and variables** → **Actions**.
+
+> Leave the existing `TAURI_SIGNING_PRIVATE_KEY` secrets alone; the app releases need them.
+
+**Secrets** tab → **New repository secret** (copy from the terminal of Part 4):
+
+| Name | Value |
+|---|---|
+| `WEBSITE_SSH_KEY` | The whole private key, from `-----BEGIN OPENSSH PRIVATE KEY-----` to `-----END OPENSSH PRIVATE KEY-----` |
+| `WEBSITE_KNOWN_HOSTS` | All the lines printed under `WEBSITE_KNOWN_HOSTS =` (they start with `169.58.206.89 ssh-…`) |
+
+**Variables** tab → **New repository variable**:
+
+| Name | Value |
+|---|---|
+| `WEBSITE_HOST` | `169.58.206.89`. Use the **IP**, not the domain: with an orange cloud the domain points at Cloudflare, which doesn't pass SSH through. |
+| `WEBSITE_URL` | `https://wren.leangvakhim.com` (GitHub checks the live site there after each upload) |
+| `WEBSITE_DEPLOY` | `true`. Add it **last**. Setting it to `false` (or deleting it) turns uploads off again. |
+
+Now close the server terminal (`exit`). If you pasted the private key anywhere else (a note, a chat), delete it there.
+
+---
+
+## Part 6 — First deploy
+
+1. GitHub → **Actions** → **Website** (left list) → **Run workflow** → branch `main` → **Run workflow**.
+2. Open the run. ✅ All steps are green: **Build**, **Upload to the server**, **Check the live site** (`Live: https://wren.leangvakhim.com shows v0.2.6`).
+
+### 6.1 Check the site
+
+On your Mac (do a hard reload, `Cmd+Shift+R`, if you still see the placeholder):
+
+- [ ] <https://wren.leangvakhim.com>: the home page, a padlock, `v0.2.6 · New: Design mode` at the top.
+- [ ] The big button says **Download for macOS**. In the Download section, **Download** for Apple Silicon starts `Wren_0.2.6_aarch64.dmg`.
+- [ ] Try the 1 · 2 · 3 · 4 buttons and the **Allow** button in the app preview.
+- [ ] **Releases** in the menu opens <https://wren.leangvakhim.com/releases/> with **18** releases. Search works (press `/`).
+- [ ] <https://wren.leangvakhim.com/releases/#v0.1.4> jumps to 0.1.4.
+- [ ] <https://wren.leangvakhim.com/nothing-here> shows the "This page flew off" page.
+- [ ] The theme button (half circle) switches light / dark.
+- [ ] On your phone (mobile data): both pages look right, and the button says **Download for desktop**.
+
+---
+
+## Part 7 — Updating the site, and releasing Wren
+
+### 7.1 Change the website
+
+1. 💻 Edit files in `website/src/`.
+2. Preview: `node website/build.mjs && python3 -m http.server 8080 -d website/dist`, then open <http://localhost:8080>.
+3. `git commit` and `git push`. About a minute later the change is live. Follow it under **Actions → Website**.
+
+### 7.2 Release a new Wren version
+
+Releases are automatic now (see the README's **CI/CD** section). You only do steps 1–2:
+
+1. 💻 Add a section at the top of `CHANGELOG.md`, for example:
+
+   ```markdown
+   ## 0.2.7
+
+   **Short title.** One sentence about the release.
+
+   ### New
+   - **Feature name**: what it does.
+
+   ### Improved
+   - ...
+
+   ### Fixed
+   - ...
+   ```
+
+   Leave out the groups you don't need. The bold first line becomes the release's title on the website. The app's update window and the GitHub release notes show the whole section, the same as now.
+2. Bump the 5 version files, commit and `git push`. **Don't tag.**
+3. GitHub does the rest: **CI** checks the commit, tags it `v0.2.7`, builds the four installers, **publishes** the release, then starts **Website**. About 20–30 minutes later the site shows v0.2.7, its download links and the new release notes.
+
+> The site only switches once the release is published, so its download links never point at files that aren't public yet. If a build fails, the release stays a draft and the site keeps the previous version. Pushing `CHANGELOG.md` alone also runs the website workflow, and a section for a version that isn't published yet stays hidden.
+>
+> Preview a section before publishing: `node website/build.mjs --include-unreleased`.
+
+### 7.3 If the setup script or the Nginx file changes later
+
+```bash
+# 🖥️ Server
+cd ~/wren && git pull
+sudo bash website/deploy/setup-server.sh wren.leangvakhim.com YOUR_EMAIL
+```
+
+It keeps the certificate and the upload key, so there's nothing to change on GitHub.
+
+---
+
+## Part 8 — (Later) Turn on Cloudflare's proxy (orange cloud)
+
+Optional; do it only once Part 6 works. (Skip it if Part 0.2 already made the record orange.)
+
+**What you get:** Cloudflare caches the pages close to visitors and hides the server's IP for this name. There's no downside for a static site. Nginx logs then show Cloudflare addresses instead of visitors' addresses, which doesn't matter here, because the website has no visitor statistics.
+
+1. Cloudflare → **SSL/TLS** → **Overview**: it must be **Full (strict)**. (It's one setting for the whole domain. A grey Sitelet isn't affected by it.) Leave **Always Use HTTPS** off, as with Sitelet.
+2. **DNS** → **Records** → `wren` → **Edit** → Proxy status **on** (orange) → **Save**.
+3. Check:
+
+   ```bash
+   # 💻 Mac
+   dig +short wren.leangvakhim.com                                    # ✅ 104.x / 172.x (Cloudflare)
+   curl -sI https://wren.leangvakhim.com/ | grep -iE '^(server|cf-ray)'  # ✅ server: cloudflare + a cf-ray line
+   # 🖥️ Server
+   sudo certbot renew --dry-run                                       # ✅ still succeeds (Let's Encrypt reaches port 80 through Cloudflare)
+   ```
+
+Deploys keep working: GitHub connects to the IP (`WEBSITE_HOST`), not through Cloudflare.
+
+**Going back to grey:** edit the record and turn the cloud grey again. Nothing else changes.
+
+---
+
+## Taking the website down (if you ever need to)
+
+```bash
+# 🖥️ Server
+sudo rm /etc/nginx/sites-enabled/wren-site /etc/nginx/sites-available/wren-site
+sudo nginx -t && sudo systemctl reload nginx
+sudo certbot delete --cert-name wren.leangvakhim.com
+sudo userdel -r wren-web
+sudo rm -rf /var/www/wren
+```
+
+Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in Cloudflare. Sitelet isn't affected.
+
+---
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Actions: **Upload** and **Check** steps are grey (skipped) | `WEBSITE_DEPLOY` isn't `true` (Part 5). |
+| Actions: `Set WEBSITE_SSH_KEY, WEBSITE_KNOWN_HOSTS … and WEBSITE_HOST` | A secret or variable from Part 5 is missing or misspelled. |
+| Actions: `Permission denied (publickey)` | `WEBSITE_SSH_KEY` is incomplete (copy the BEGIN and END lines too), or the key was replaced with `--new-key`. Paste the new key. |
+| Actions: `Host key verification failed` | `WEBSITE_KNOWN_HOSTS` is wrong or old (e.g. after reinstalling the VPS). Run Part 4 again and paste the new lines. |
+| Actions: `rsync error … code 12` | The upload key only allows uploads into `/var/www/wren`. Make sure the workflow file wasn't changed, then run Part 4 again (it repairs the key's settings without changing the key). |
+| Actions: `could not read the releases from GitHub` | GitHub's API had a hiccup. Re-run the job (**Re-run all jobs**). |
+| Actions: `doesn't show v0.2.x` | Nginx didn't serve the new files. 🖥️ `ls -la /var/www/wren` and `sudo tail -n 20 /var/log/nginx/error.log`. |
+| Browser still shows the old page | Reload with `Cmd+Shift+R`. HTML is never cached by Nginx, but the browser may hold it for a moment. With an orange cloud: Cloudflare → **Caching** → **Purge Everything**. |
+| `NXDOMAIN` / Certbot `Timeout during connect` | DNS isn't ready, the cloud is orange without `--cloudflare-proxy`, or port 80 is closed. Check `dig +short wren.leangvakhim.com` and `sudo ufw status`. |
+| **Unable to connect** on `https://` | 🖥️ `sudo ss -tlnp \| grep ':443'` must show `169.58.206.89:443` for nginx. If not, `sudo nginx -t`, fix the reported line, `sudo systemctl reload nginx`. |
+| `bind() to 0.0.0.0:443 failed (98: Address already in use)` in the Nginx log | Some site says `listen 443` (every address) while Tailscale holds 443. 🖥️ `grep -rn 'listen.*443' /etc/nginx/sites-enabled/`: every line must name `169.58.206.89:443`. |
+| Sitelet stopped working after Part 4 | 🖥️ `sudo nginx -t`. If it points at `wren-site`, remove that file (see "Taking the website down", first two lines) and tell Claude the error. |
+| **Error 526** (orange cloud) | The certificate on the server is missing or expired: `sudo certbot renew`, then `sudo certbot certificates`. |
+| **Too many redirects** (orange cloud) | Cloudflare SSL is on Flexible. Set **Full (strict)** (Part 8 step 1). |
+| The site shows an old Wren version | The release is still a draft (a build failed: **Actions → CI**, fix it, **Re-run failed jobs**), or run **Actions → Website → Run workflow**. |
+
+---
+
+## Final checklist
+
+- [ ] `dig +short wren.leangvakhim.com` → `169.58.206.89` (or Cloudflare addresses if orange)
+- [ ] <https://wren.leangvakhim.com/> and `/releases/` work with a padlock, on the Mac and on a phone
+- [ ] `sudo certbot renew --dry-run` passes (Wren and Sitelet)
+- [ ] <https://sitelet.leangvakhim.com/admin/> still works
+- [ ] GitHub → Actions → **Website**: the last run is green, including **Upload** and **Check**
+- [ ] The private key from Part 4 is only in GitHub's secrets, nowhere else
+- [ ] Tell Claude it's live, so task 13 in `AGENTS-local.md` can be marked `done`

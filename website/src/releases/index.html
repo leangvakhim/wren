@@ -1,0 +1,650 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Release notes · Wren</title>
+<meta name="description" content="Every Wren release, with what's new, what improved and what was fixed.">
+<meta name="color-scheme" content="light dark">
+<!-- build:csp -->
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://wren.leangvakhim.com/releases/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Wren">
+<meta property="og:url" content="https://wren.leangvakhim.com/releases/">
+<meta property="og:title" content="Release notes · Wren">
+<meta property="og:description" content="Every Wren release, with what's new, what improved and what was fixed.">
+<style>
+  /* ---------- Tokens (same as the home page) ---------- */
+  :root {
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+    --bg: #f6f6f3;
+    --surface: #ffffff;
+    --surface-2: #efefea;
+    --text: #17181c;
+    --muted: #5c5e66;
+    --border: #deded8;
+    --accent: #a85d14;
+    --accent-fill: #e39b4b;
+    --accent-fill-hover: #d98a35;
+    --accent-soft: #f8e7d2;
+    --on-accent: #17181c;
+    --ok: #1e7d3a;
+    --ok-soft: #e3f1e6;
+    --eye: #17181c;
+    --mark: #fbe0bd;
+
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-lg: 16px;
+    --shadow-sm: 0 1px 2px rgb(23 24 28 / .06);
+    --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-fill);
+    --ease: cubic-bezier(.2, .7, .2, 1);
+  }
+  :root[data-theme="dark"] {
+    --bg: #111216;
+    --surface: #17181c;
+    --surface-2: #1f2026;
+    --text: #ecece8;
+    --muted: #a0a2aa;
+    --border: #2c2d33;
+    --accent: #e9a862;
+    --accent-soft: #3a2c16;
+    --ok: #5cc97a;
+    --ok-soft: #173323;
+    --eye: #111216;
+    --mark: #5a3d17;
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / .4);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111216;
+      --surface: #17181c;
+      --surface-2: #1f2026;
+      --text: #ecece8;
+      --muted: #a0a2aa;
+      --border: #2c2d33;
+      --accent: #e9a862;
+      --accent-soft: #3a2c16;
+      --ok: #5cc97a;
+      --ok-soft: #173323;
+      --eye: #111216;
+      --mark: #5a3d17;
+      --shadow-sm: 0 1px 2px rgb(0 0 0 / .4);
+    }
+  }
+
+  /* ---------- Base ---------- */
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: clip; scroll-padding-top: 144px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+  h1, h2, h3 { margin: 0; line-height: 1.1; letter-spacing: -0.02em; font-weight: 650; }
+  p { margin: 0; }
+  a { color: inherit; }
+  code { font-family: var(--mono); font-size: 0.875em; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; }
+  .num { font-variant-numeric: tabular-nums; }
+  :focus-visible { outline: none; box-shadow: var(--ring); border-radius: var(--r-sm); }
+  ::selection { background: var(--accent-fill); color: var(--on-accent); }
+  mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  .wrap { width: 100%; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 480px) { .wrap { padding: 0 16px; } }
+
+  .skip { position: absolute; left: 16px; top: -48px; z-index: 50; background: var(--accent-fill); color: var(--on-accent); padding: 8px 16px; border-radius: var(--r-sm); text-decoration: none; font-weight: 600; }
+  .skip:focus { top: 16px; }
+  .eyebrow { font: 500 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    min-height: 44px; padding: 0 20px; border-radius: var(--r-md); border: 1px solid transparent;
+    font: 600 16px/1 var(--sans); text-decoration: none; cursor: pointer;
+    transition: background-color .15s var(--ease), border-color .15s var(--ease), transform .15s var(--ease);
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary { background: var(--accent-fill); color: var(--on-accent); }
+  .btn-primary:hover { background: var(--accent-fill-hover); }
+  .btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
+  .btn-ghost:hover { background: var(--surface-2); }
+  .btn-sm { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: var(--r-sm); }
+  .btn svg { width: 18px; height: 18px; flex: none; }
+  .iconbtn {
+    display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-sm);
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer;
+    transition: background-color .15s var(--ease);
+  }
+  .iconbtn:hover { background: var(--surface-2); }
+  .iconbtn svg { width: 18px; height: 18px; }
+
+  /* ---------- Header ---------- */
+  .site-header {
+    position: sticky; top: 0; z-index: 30;
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px);
+  }
+  .site-header .bar { display: flex; align-items: center; gap: 24px; height: 64px; }
+  .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }
+  .brand svg { width: 28px; height: 28px; color: var(--accent-fill); }
+  .wordmark { font: 650 22px/1 var(--sans); letter-spacing: -0.04em; }
+  .wordmark i { font-style: normal; color: var(--accent-fill); }
+  .nav { display: flex; gap: 4px; margin-left: 8px; }
+  .nav a { padding: 8px 12px; border-radius: var(--r-sm); color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; transition: color .15s var(--ease), background-color .15s var(--ease); }
+  .nav a:hover { color: var(--text); background: var(--surface-2); }
+  .nav a[aria-current="page"] { color: var(--text); background: var(--surface-2); }
+  .header-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .menu-btn { display: none; }
+  @media (max-width: 820px) {
+    .nav { display: none; position: absolute; left: 0; right: 0; top: 64px; flex-direction: column; gap: 0; margin: 0; padding: 8px 16px 16px; background: var(--bg); border-bottom: 1px solid var(--border); z-index: 2; }
+    .nav.open { display: flex; }
+    .nav a { padding: 12px; font-size: 16px; }
+    .menu-btn { display: inline-grid; }
+    .header-actions .gh { display: none; }
+  }
+
+  /* Filter toolbar: part of the sticky header once you scroll past the intro */
+  .toolbar {
+    position: sticky; top: 64px; z-index: 20;
+    border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg) 92%, transparent);
+    backdrop-filter: saturate(1.4) blur(10px); -webkit-backdrop-filter: saturate(1.4) blur(10px);
+  }
+  .toolbar .wrap { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-height: 64px; padding-top: 10px; padding-bottom: 10px; }
+  .search { position: relative; flex: 1 1 260px; max-width: 420px; }
+  .search svg { position: absolute; left: 12px; top: 50%; width: 16px; height: 16px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+  .search input {
+    width: 100%; height: 40px; padding: 0 64px 0 36px;
+    border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); color: var(--text);
+    font: 15px/1 var(--sans); transition: border-color .15s var(--ease);
+  }
+  .search input::placeholder { color: var(--muted); }
+  .search input:hover { border-color: color-mix(in srgb, var(--muted) 45%, var(--border)); }
+  .search input:focus-visible { outline: none; border-color: var(--accent-fill); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-fill) 30%, transparent); }
+  .search input::-webkit-search-cancel-button { display: none; }
+  .search .hint, .search .clear { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); }
+  .search .hint { font: 500 12px/1 var(--mono); color: var(--muted); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 3px 6px; background: var(--surface); }
+  .search .clear { display: none; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: var(--surface-2); color: var(--text); font: 500 12px/1 var(--sans); cursor: pointer; }
+  .search.has-text .hint { display: none; }
+  .search.has-text .clear { display: inline-block; }
+
+  .seg { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-md); }
+  .seg button {
+    height: 32px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--muted);
+    font: 500 14px/1 var(--sans); cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+    transition: background-color .15s var(--ease), color .15s var(--ease);
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+  .seg .c { font: 500 11px/1 var(--mono); color: var(--muted); }
+  .status { margin-left: auto; font-size: 14px; color: var(--muted); }
+  .jump { display: none; }
+  .jump select {
+    height: 40px; padding: 0 32px 0 12px; border: 1px solid var(--border); border-radius: var(--r-md);
+    background: var(--surface); color: var(--text); font: 15px/1 var(--sans);
+  }
+  @media (max-width: 900px) {
+    .status { display: none; }
+    .jump { display: block; }
+  }
+  @media (max-width: 560px) {
+    .site-header { position: relative; }
+    .toolbar { position: static; }
+    html { scroll-padding-top: 16px; }
+    .search { flex-basis: 100%; max-width: none; }
+    .seg { flex: 1; }
+    .seg button { flex: 1; justify-content: center; padding: 0 6px; }
+    .seg .c { display: none; }
+  }
+
+  /* ---------- Intro ---------- */
+  .intro { padding: 64px 0 48px; }
+  .intro-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 48px; align-items: end; }
+  .intro h1 { margin-top: 12px; font-size: clamp(40px, 5.6vw, 64px); letter-spacing: -0.035em; line-height: 1.02; }
+  .intro .lede { margin-top: 20px; font-size: 18px; color: var(--muted); max-width: 34em; }
+  .cta-row { margin-top: 28px; display: flex; flex-wrap: wrap; gap: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--border); }
+  .stats div { padding: 16px 0 0; }
+  .stats div + div { padding-left: 16px; border-left: 1px solid var(--border); }
+  .stats b { display: block; font: 600 32px/1.1 var(--sans); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .stats span { font-size: 14px; color: var(--muted); }
+  @media (max-width: 900px) { .intro { padding-top: 40px; } .intro-grid { grid-template-columns: 1fr; gap: 32px; } }
+
+  /* ---------- Releases ---------- */
+  .layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 9fr); gap: 48px; padding-top: 48px; padding-bottom: 112px; }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; padding-top: 32px; } .index { display: none; } }
+
+  .index { position: sticky; top: 168px; align-self: start; max-height: calc(100vh - 176px); overflow: auto; padding-right: 8px; }
+  .index h2 { font: 600 12px/1.4 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .index h2:not(:first-child) { margin-top: 24px; }
+  .index ol { list-style: none; margin: 0; padding: 0; border-left: 1px solid var(--border); }
+  .index a {
+    display: flex; justify-content: space-between; gap: 12px; padding: 5px 0 5px 14px; margin-left: -1px;
+    border-left: 2px solid transparent; color: var(--muted); text-decoration: none; font-size: 14px;
+    transition: color .15s var(--ease), border-color .15s var(--ease), opacity .15s var(--ease);
+  }
+  .index a .v { font-family: var(--mono); font-size: 13px; }
+  .index a .d { font-size: 12px; }
+  .index a:hover { color: var(--text); }
+  .index a.on { color: var(--text); border-left-color: var(--accent-fill); }
+  .index a.off { opacity: .4; }
+
+  .series { display: flex; align-items: baseline; gap: 16px; margin: 56px 0 0; padding-bottom: 12px; border-bottom: 2px solid var(--text); }
+  .series:first-child { margin-top: 0; }
+  .series h2 { font-size: 24px; }
+  .series p { color: var(--muted); font-size: 14px; }
+
+  .release { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 24px; padding: 32px 0; border-bottom: 1px solid var(--border); }
+  .release:target .rhead h3 { color: var(--accent); }
+  .release.flash { animation: flash 1.2s var(--ease); }
+  @keyframes flash { 0%, 40% { background: color-mix(in srgb, var(--accent-soft) 70%, transparent); } 100% { background: transparent; } }
+  .rmeta { position: relative; }
+  .rmeta .ver { font: 600 20px/1.2 var(--mono); letter-spacing: -0.01em; }
+  .rmeta time { display: block; margin-top: 4px; font-size: 14px; color: var(--muted); }
+  .badge { display: inline-block; margin-top: 8px; font: 600 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 4px 6px; border-radius: 4px; color: var(--on-accent); background: var(--accent-fill); }
+  .rhead { display: flex; align-items: flex-start; gap: 12px; }
+  .rhead h3 { font-size: 24px; letter-spacing: -0.02em; flex: 1; transition: color .2s var(--ease); }
+  .rlinks { display: flex; gap: 4px; flex: none; }
+  .rlinks a, .rlinks button {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+    border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--muted);
+    font: 500 13px/1 var(--sans); text-decoration: none; cursor: pointer;
+    transition: background-color .15s var(--ease), color .15s var(--ease);
+  }
+  .rlinks a:hover, .rlinks button:hover { background: var(--surface-2); color: var(--text); }
+  .rlinks svg { width: 15px; height: 15px; }
+  .rlinks .done { color: var(--ok); }
+  .summary { margin-top: 8px; color: var(--muted); max-width: 64ch; }
+  .items { list-style: none; margin: 20px 0 0; padding: 0; }
+  .item { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 12px; padding: 10px 0; }
+  .item + .item { border-top: 1px dashed var(--border); }
+  .item[hidden] { display: none; }
+  .kind {
+    justify-self: start; align-self: start; margin-top: 2px;
+    font: 600 11px/1 var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 5px 6px; border-radius: 4px;
+  }
+  .kind.new { color: var(--accent); background: var(--accent-soft); }
+  .kind.improved { color: var(--muted); background: var(--surface-2); }
+  .kind.fixed { color: var(--ok); background: var(--ok-soft); }
+  .item p { max-width: 68ch; }
+  .item p b { font-weight: 600; }
+  .hidden-note { margin-top: 12px; font-size: 14px; color: var(--muted); }
+  .hidden-note button { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+  @media (max-width: 640px) {
+    .release { grid-template-columns: 1fr; gap: 12px; }
+    .rmeta { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+    .rmeta time, .badge { margin-top: 0; }
+    .rhead { flex-direction: column; gap: 8px; }
+    .rlinks { margin-left: -10px; }
+    .item { grid-template-columns: 1fr; gap: 6px; }
+  }
+
+  .empty { display: none; padding: 64px 24px; text-align: center; border: 1px dashed var(--border); border-radius: var(--r-lg); }
+  .empty.show { display: block; }
+  .empty svg { width: 40px; height: 40px; color: var(--muted); }
+  .empty h2 { margin-top: 12px; font-size: 20px; }
+  .empty p { margin: 8px auto 20px; color: var(--muted); max-width: 40ch; }
+
+  footer { border-top: 1px solid var(--border); padding: 32px 0 40px; font-size: 14px; color: var(--muted); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: center; justify-content: space-between; }
+  footer nav { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+  footer a { text-decoration: none; }
+  footer a:hover { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="perch" viewBox="0 0 100 100">
+      <g fill="currentColor">
+        <ellipse cx="47" cy="57" rx="25" ry="20"/><circle cx="65" cy="41" r="14"/>
+        <path d="M77 36 L93 41 L77 46 Z"/><path d="M30 52 L13 20 Q12 16 16 15 L21 15 Q24 15 25 18 L40 46 Z"/>
+        <rect x="41" y="74" width="4" height="12"/><rect x="53" y="74" width="4" height="12"/><rect x="24" y="84" width="52" height="7" rx="3.5"/>
+      </g>
+      <rect x="66" y="35" width="5" height="8" rx="1" style="fill: var(--eye)"/>
+    </symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></g></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></g></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></g></symbol>
+    <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.69-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></symbol>
+    <symbol id="i-rss" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 11a8 8 0 0 1 8 8M5 5a14 14 0 0 1 14 14"/><circle cx="6" cy="18" r="1" fill="currentColor"/></g></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-auto" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></g></symbol>
+  </defs>
+</svg>
+
+<a class="skip" href="#releases">Skip to the releases</a>
+
+<header class="site-header" id="top">
+  <div class="wrap bar">
+    <a class="brand" href="/" aria-label="Wren home">
+      <svg aria-hidden="true"><use href="#perch"/></svg>
+      <span class="wordmark">wren<i>_</i></span>
+    </a>
+    <nav class="nav" id="nav" aria-label="Main">
+      <a href="/#features">Features</a>
+      <a href="/#privacy">Privacy</a>
+      <a href="/#start">Get started</a>
+      <a href="/releases/" aria-current="page">Releases</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+    <div class="header-actions">
+      <a class="iconbtn gh" href="https://github.com/leangvakhim/wren" aria-label="Wren on GitHub"><svg><use href="#i-github"/></svg></a>
+      <button class="iconbtn" id="themeBtn" type="button" aria-label="Theme: follow the system"><svg><use href="#i-auto"/></svg></button>
+      <a class="btn btn-primary btn-sm" href="/#download">Download</a>
+      <button class="iconbtn menu-btn" id="menuBtn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="nav"><svg><use href="#i-menu"/></svg></button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="intro" aria-labelledby="title">
+    <div class="wrap intro-grid">
+      <div>
+        <p class="eyebrow">Release notes</p>
+        <h1 id="title">Everything new in Wren.</h1>
+        <p class="lede">Every version, newest first. Wren checks for updates by itself and shows these notes before it installs anything, so you can also read them there.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="/#download" id="dlBtn"><svg><use href="#i-download"/></svg>Download the latest</a>
+          <a class="btn btn-ghost" href="https://github.com/leangvakhim/wren/releases.atom"><svg><use href="#i-rss"/></svg>Follow releases (RSS)</a>
+        </div>
+      </div>
+      <div class="stats" aria-label="Release facts">
+        <div><b id="stLatest">{{version}}</b><span>Latest version</span></div>
+        <div><b id="stCount">{{release_count}}</b><span>Releases</span></div>
+        <div><b id="stChanges">0</b><span>Changes listed</span></div>
+      </div>
+    </div>
+  </section>
+
+  <div class="toolbar" role="search" aria-label="Filter the release notes">
+    <div class="wrap">
+      <div class="search" id="searchBox">
+        <svg aria-hidden="true"><use href="#i-search"/></svg>
+        <label class="sr-only" for="q">Search the release notes</label>
+        <input id="q" type="search" placeholder="Search the release notes" autocomplete="off" spellcheck="false">
+        <kbd class="hint" aria-hidden="true">/</kbd>
+        <button class="clear" id="clearQ" type="button">Clear</button>
+      </div>
+      <div class="seg" role="group" aria-label="Show changes of this kind" id="kindSeg">
+        <button type="button" data-kind="all" aria-pressed="true">All <span class="c num" data-count="all"></span></button>
+        <button type="button" data-kind="new" aria-pressed="false">New <span class="c num" data-count="new"></span></button>
+        <button type="button" data-kind="improved" aria-pressed="false">Improved <span class="c num" data-count="improved"></span></button>
+        <button type="button" data-kind="fixed" aria-pressed="false">Fixed <span class="c num" data-count="fixed"></span></button>
+      </div>
+      <div class="jump">
+        <label class="sr-only" for="jumpSel">Jump to a version</label>
+        <select id="jumpSel"><option value="">Jump to…</option></select>
+      </div>
+      <p class="status" id="status" aria-live="polite"></p>
+    </div>
+  </div>
+  <div class="wrap layout">
+    <nav class="index" id="index" aria-label="Versions"></nav>
+    <div id="releases" tabindex="-1">
+      <div class="empty" id="empty" role="status">
+        <svg aria-hidden="true"><use href="#perch"/></svg>
+        <h2>Nothing matches that</h2>
+        <p id="emptyText">No release notes mention it. Try a shorter word, or show every kind of change.</p>
+        <button class="btn btn-ghost" type="button" id="resetBtn">Show all releases</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="/" aria-label="Wren home"><svg aria-hidden="true"><use href="#perch"/></svg><span class="wordmark">wren<i>_</i></span></a>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="/#download">Download</a>
+      <a href="https://github.com/leangvakhim/wren/releases">Releases on GitHub</a>
+      <a href="https://github.com/leangvakhim/wren/issues">Report a problem</a>
+    </nav>
+    <span>Not affiliated with Anthropic, OpenAI or Google.</span>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const REPO = 'https://github.com/leangvakhim/wren';
+
+  // Release notes, newest first. Filled in by website/build.mjs from CHANGELOG.md and the
+  // published GitHub releases: [{ v, date, title, summary, items: [[kind, text], ...] }].
+  // Kinds: new | improved | fixed. Text may use **bold** and `code`.
+  const RELEASES = /* build:releases */[];
+
+  const $ = (s, el = document) => el.querySelector(s);
+  const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const KIND_LABEL = { new: 'New', improved: 'Improved', fixed: 'Fixed' };
+
+  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/`(.+?)`/g, '<code>$1</code>');
+  const plain = s => s.replace(/\*\*|`/g, '');
+  const fmtDate = (iso, opts) => new Date(iso + 'T12:00:00').toLocaleDateString('en-GB', opts || { day: 'numeric', month: 'long', year: 'numeric' });
+  const id = v => 'v' + v;
+  const series = v => v.split('.').slice(0, 2).join('.');
+
+  // ---------- Render ----------
+  const list = $('#releases'), index = $('#index'), jumpSel = $('#jumpSel');
+  const groups = [];
+  RELEASES.forEach(r => {
+    const s = series(r.v);
+    let g = groups.find(x => x.s === s);
+    if (!g) groups.push(g = { s, items: [] });
+    g.items.push(r);
+  });
+
+  let html = '', idx = '';
+  groups.forEach(g => {
+    const first = g.items[g.items.length - 1].date, last = g.items[0].date;
+    const span = first === last ? fmtDate(first) : fmtDate(first, { day: 'numeric', month: 'short' }) + ' – ' + fmtDate(last, { day: 'numeric', month: 'short', year: 'numeric' });
+    html += `<div class="series" data-series="${g.s}"><h2>${g.s}</h2><p>${g.items.length} release${g.items.length > 1 ? 's' : ''} · ${span}</p></div>`;
+    idx += `<h2>${g.s} series</h2><ol>`;
+    g.items.forEach(r => {
+      const latest = r === RELEASES[0];
+      html += `<article class="release" id="${id(r.v)}" data-v="${r.v}" aria-labelledby="${id(r.v)}-t">
+        <div class="rmeta"><div class="ver">${r.v}</div>${r.date ? `<time datetime="${r.date}">${fmtDate(r.date)}</time>` : ''}${latest ? '<span class="badge">Latest</span>' : ''}</div>
+        <div>
+          <div class="rhead">
+            <h3 id="${id(r.v)}-t">${esc(r.title)}</h3>
+            <div class="rlinks">
+              <button type="button" data-copy="${r.v}" aria-label="Copy a link to version ${r.v}"><svg><use href="#i-link"/></svg><span>Link</span></button>
+              <a href="${REPO}/releases/tag/v${r.v}" aria-label="Version ${r.v} on GitHub"><svg><use href="#i-github"/></svg><span>GitHub</span></a>
+            </div>
+          </div>
+          <p class="summary">${md(r.summary)}</p>
+          <ul class="items">${r.items.map(([k, t]) => `<li class="item" data-kind="${k}" data-text="${esc(plain(t).toLowerCase())}"><span class="kind ${k}">${KIND_LABEL[k]}</span><p>${md(t)}</p></li>`).join('')}</ul>
+          <p class="hidden-note" hidden></p>
+        </div>
+      </article>`;
+      idx += `<li><a href="#${id(r.v)}" data-v="${r.v}"><span class="v">${r.v}</span><span class="d">${fmtDate(r.date, { day: 'numeric', month: 'short' })}</span></a></li>`;
+      jumpSel.insertAdjacentHTML('beforeend', `<option value="${id(r.v)}">${r.v} · ${esc(r.title)}</option>`);
+    });
+    idx += '</ol>';
+  });
+  list.insertAdjacentHTML('afterbegin', html);
+  index.innerHTML = idx;
+
+  // Stats and counts
+  const all = RELEASES.flatMap(r => r.items);
+  $('#stLatest').textContent = RELEASES[0].v;
+  $('#stCount').textContent = RELEASES.length;
+  $('#stChanges').textContent = all.length;
+  $$('[data-count]').forEach(el => {
+    const k = el.dataset.count;
+    el.textContent = k === 'all' ? all.length : all.filter(i => i[0] === k).length;
+  });
+
+  // ---------- Filtering ----------
+  const q = $('#q'), box = $('#searchBox'), status = $('#status'), empty = $('#empty');
+  let kind = 'all';
+  try { const u = new URLSearchParams(location.search); q.value = u.get('q') || ''; if (KIND_LABEL[u.get('kind')]) kind = u.get('kind'); } catch {}
+
+  function unmark(el) { $$('mark', el).forEach(m => m.replaceWith(m.textContent)); el.normalize(); }
+  function markText(el, needle) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode);
+    nodes.forEach(n => {
+      const lower = n.nodeValue.toLowerCase();
+      let i = lower.indexOf(needle);
+      if (i < 0) return;
+      const frag = document.createDocumentFragment(); let pos = 0;
+      while (i >= 0) {
+        frag.append(n.nodeValue.slice(pos, i));
+        const m = document.createElement('mark'); m.textContent = n.nodeValue.slice(i, i + needle.length); frag.append(m);
+        pos = i + needle.length; i = lower.indexOf(needle, pos);
+      }
+      frag.append(n.nodeValue.slice(pos)); n.replaceWith(frag);
+    });
+  }
+
+  function apply() {
+    const needle = q.value.trim().toLowerCase();
+    box.classList.toggle('has-text', q.value.length > 0);
+    $$('#kindSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === kind)));
+    let shownReleases = 0, shownItems = 0;
+    $$('.release').forEach(rel => {
+      const r = RELEASES.find(x => x.v === rel.dataset.v);
+      const titleHit = needle && (r.title + ' ' + r.summary + ' ' + r.v).toLowerCase().includes(needle);
+      let visible = 0;
+      // Items that mention the word win; a title-only match shows the whole release.
+      const itemHit = needle && $$('.item', rel).some(it => it.dataset.text.includes(needle));
+      $$('.item', rel).forEach(it => {
+        unmark(it);
+        const okKind = kind === 'all' || it.dataset.kind === kind;
+        const okText = !needle || (itemHit ? it.dataset.text.includes(needle) : titleHit);
+        it.hidden = !(okKind && okText);
+        if (!it.hidden) { visible++; if (needle) markText($('p', it), needle); }
+      });
+      [$('h3', rel), $('.summary', rel)].forEach(el => { unmark(el); if (needle) markText(el, needle); });
+      const total = rel.querySelectorAll('.item').length;
+      const note = $('.hidden-note', rel);
+      note.hidden = visible === 0 || visible === total;
+      if (!note.hidden) note.innerHTML = `${total - visible} more change${total - visible > 1 ? 's' : ''} in this release. <button type="button" data-showall="${rel.dataset.v}">Show them</button>`;
+      rel.hidden = visible === 0;
+      if (visible) { shownReleases++; shownItems += visible; }
+      const link = $(`.index a[data-v="${rel.dataset.v}"]`);
+      link.classList.toggle('off', rel.hidden);
+      link.tabIndex = rel.hidden ? -1 : 0;
+      jumpSel.querySelector(`option[value="${rel.id}"]`).disabled = rel.hidden;
+    });
+    $$('.series').forEach(s => {
+      const anyShown = RELEASES.some(r => series(r.v) === s.dataset.series && !document.getElementById(id(r.v)).hidden);
+      s.hidden = !anyShown;
+    });
+    empty.classList.toggle('show', shownReleases === 0);
+    if (shownReleases === 0) $('#emptyText').textContent = needle
+      ? `No release notes mention "${q.value.trim()}"${kind !== 'all' ? ' under ' + KIND_LABEL[kind] : ''}. Try a shorter word, or show every kind of change.`
+      : `No ${KIND_LABEL[kind].toLowerCase()} changes yet.`;
+    const filtered = needle || kind !== 'all';
+    status.textContent = filtered
+      ? `${shownItems} change${shownItems === 1 ? '' : 's'} in ${shownReleases} release${shownReleases === 1 ? '' : 's'}`
+      : `${RELEASES.length} releases · ${all.length} changes`;
+    // Keep the address shareable
+    try {
+      const u = new URL(location.href);
+      needle ? u.searchParams.set('q', q.value.trim()) : u.searchParams.delete('q');
+      kind !== 'all' ? u.searchParams.set('kind', kind) : u.searchParams.delete('kind');
+      history.replaceState(null, '', u);
+    } catch {}
+  }
+
+  let t;
+  q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(apply, 120); });
+  q.addEventListener('keydown', e => { if (e.key === 'Escape' && q.value) { e.preventDefault(); q.value = ''; apply(); } });
+  $('#clearQ').addEventListener('click', () => { q.value = ''; apply(); q.focus(); });
+  $$('#kindSeg button').forEach(b => b.addEventListener('click', () => { kind = b.dataset.kind; apply(); }));
+  $('#resetBtn').addEventListener('click', () => { q.value = ''; kind = 'all'; apply(); q.focus(); });
+  addEventListener('keydown', e => {
+    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); q.select(); }
+  });
+
+  list.addEventListener('click', async e => {
+    const showAll = e.target.closest('[data-showall]');
+    if (showAll) {
+      const rel = document.getElementById(id(showAll.dataset.showall));
+      $$('.item', rel).forEach(it => it.hidden = false);
+      $('.hidden-note', rel).hidden = true;
+      return;
+    }
+    const btn = e.target.closest('[data-copy]');
+    if (!btn) return;
+    const url = location.href.split(/[?#]/)[0] + '#' + id(btn.dataset.copy);
+    let ok = false;
+    try { await navigator.clipboard.writeText(url); ok = true; } catch {
+      const ta = document.createElement('textarea'); ta.value = url; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.append(ta); ta.select(); try { ok = document.execCommand('copy'); } catch {} ta.remove();
+    }
+    const label = $('span', btn), use = $('use', btn);
+    btn.classList.toggle('done', ok);
+    label.textContent = ok ? 'Copied' : 'Copy failed';
+    use.setAttribute('href', ok ? '#i-check' : '#i-link');
+    setTimeout(() => { btn.classList.remove('done'); label.textContent = 'Link'; use.setAttribute('href', '#i-link'); }, 2000);
+  });
+
+  // ---------- Jumping to a version ----------
+  function goTo(hash, smooth) {
+    const el = document.getElementById(hash.replace('#', ''));
+    if (!el) return;
+    if (el.hidden) { q.value = ''; kind = 'all'; apply(); }
+    el.scrollIntoView({ behavior: smooth && !reduce ? 'smooth' : 'instant', block: 'start' });
+    history.replaceState(null, '', location.pathname + location.search + '#' + el.id);
+    el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
+  }
+  jumpSel.addEventListener('change', () => { if (jumpSel.value) goTo(jumpSel.value, true); jumpSel.value = ''; });
+  index.addEventListener('click', e => { const a = e.target.closest('a'); if (a) { e.preventDefault(); goTo(a.getAttribute('href'), true); } });
+
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(entries => entries.forEach(en => {
+      if (en.isIntersecting) $$('.index a').forEach(a => a.classList.toggle('on', a.dataset.v === en.target.dataset.v));
+    }), { rootMargin: '-30% 0px -60% 0px' });
+    $$('.release').forEach(r => io.observe(r));
+  }
+
+  // ---------- Theme + menu (same as the home page) ----------
+  const themeBtn = $('#themeBtn');
+  const themes = [
+    { id: 'system', icon: '#i-auto', label: 'Theme: follow the system' },
+    { id: 'light', icon: '#i-sun', label: 'Theme: light' },
+    { id: 'dark', icon: '#i-moon', label: 'Theme: dark' },
+  ];
+  let theme = 'system';
+  try { theme = localStorage.getItem('wren.site.theme') || 'system'; } catch {}
+  function applyTheme() {
+    const th = themes.find(x => x.id === theme) || themes[0];
+    if (th.id === 'system') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', th.id);
+    themeBtn.setAttribute('aria-label', th.label + '. Click to change.');
+    themeBtn.title = th.label;
+    $('use', themeBtn).setAttribute('href', th.icon);
+  }
+  themeBtn.addEventListener('click', () => {
+    theme = themes[(themes.findIndex(x => x.id === theme) + 1) % themes.length].id;
+    try { localStorage.setItem('wren.site.theme', theme); } catch {}
+    applyTheme();
+  });
+  applyTheme();
+  const menuBtn = $('#menuBtn'), nav = $('#nav');
+  menuBtn.addEventListener('click', () => {
+    const open = nav.classList.toggle('open');
+    menuBtn.setAttribute('aria-expanded', String(open));
+    menuBtn.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
+  });
+
+  apply();
+  if (location.hash) requestAnimationFrame(() => goTo(location.hash, false));
+  addEventListener('hashchange', () => goTo(location.hash, true));
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+# Checks every change to the Wren app, and releases it when the version goes up.
+#
+#   push / pull request to main
+#     ├─ versions    the 5 version files agree; a new version has a CHANGELOG.md section
+#     ├─ linux       svelte-check (app + phone), builds, design runtime up to date,
+#     │              JS tests (limits, relay), cargo clippy + cargo test
+#     └─ platforms   cargo clippy on macOS and Windows (code that only exists there)
+#
+#   push to main, all green, and the version has no tag yet (you bumped it):
+#     ├─ tag         creates the tag v<version> on that commit
+#     └─ release     runs release.yml: 4 builds, then publishes the release and
+#                    updates the website
+#
+# Website-only and documentation changes skip this workflow (see website.yml).
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - 'designs/**'
+      - '**/*.md'
+      - '.github/workflows/website.yml'
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - 'designs/**'
+      - '**/*.md'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Pull requests: a new push cancels the old run. main: runs wait for each other,
+  # so two quick pushes can't both tag and release.
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  versions:
+    name: Versions and changelog
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the version files and CHANGELOG.md
+        id: v
+        shell: bash
+        run: |
+          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pkg=$(node -p "require('./package.json').version")
+          lock=$(node -p "require('./package-lock.json').packages[''].version")
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
+          cargolock=$(awk '/^name = "wren"$/ {getline; gsub(/version = |"/, ""); print; exit}' src-tauri/Cargo.lock)
+          echo "tauri.conf.json $conf · package.json $pkg · package-lock.json $lock · Cargo.toml $cargo · Cargo.lock $cargolock"
+          for v in "$pkg" "$lock" "$cargo" "$cargolock"; do
+            if [ "$v" != "$conf" ]; then
+              echo "::error::The version files disagree. Set the same version in src-tauri/tauri.conf.json, package.json, package-lock.json, src-tauri/Cargo.toml and src-tauri/Cargo.lock."
+              exit 1
+            fi
+          done
+          echo "version=$conf" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/v$conf")" ]; then
+            echo "v$conf is already tagged: nothing to release."
+            echo "new=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "v$conf is a new version."
+          if ! grep -qx "## $conf" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $conf' section. Add it (format at the top of CHANGELOG.md) before releasing $conf."
+            exit 1
+          fi
+          echo "new=true" >> "$GITHUB_OUTPUT"
+
+  linux:
+    name: Checks and tests (Linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            relay/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - name: Install packages
+        run: |
+          npm ci
+          npm ci --prefix relay
+
+      - name: svelte-check (app)
+        run: npm run check
+
+      - name: svelte-check (phone page)
+        run: npm run check:phone
+
+      - name: Build the app UI
+        run: npm run build
+
+      - name: Phone page and design runtime are up to date
+        # Both are committed build output. Rebuilding must not change them.
+        run: |
+          npm run build:phone
+          npm run build:design
+          if [ -n "$(git status --porcelain -- relay/public src-tauri/design-runtime)" ]; then
+            git status --short -- relay/public src-tauri/design-runtime
+            echo "::error::Committed build output is out of date. Run 'npm run build:phone' and 'npm run build:design', then commit the changes."
+            exit 1
+          fi
+
+      - name: JS tests (limits, relay)
+        run: |
+          node --experimental-strip-types --no-warnings src/lib/limits.test.ts
+          npm test --prefix relay
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked
+
+  platforms:
+    name: Compile on ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+          - name: Windows
+            os: windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      # Tauri embeds the built UI at compile time, so it has to exist.
+      - name: Build the app UI
+        run: |
+          npm ci
+          npm run build
+
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+  tag:
+    name: Tag v${{ needs.versions.outputs.version }}
+    needs: [versions, linux, platforms]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.versions.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Create and push the tag
+        id: tag
+        env:
+          VERSION: ${{ needs.versions.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            echo "::error::$tag was created meanwhile (another run or by hand). Nothing to do."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Wren $tag" "$GITHUB_SHA"
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Tagged $GITHUB_SHA as $tag"
+
+  release:
+    name: Release
+    needs: tag
+    permissions:
+      contents: write   # create and publish the release
+      actions: write    # start the website workflow afterwards
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit

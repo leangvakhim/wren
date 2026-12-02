@@ -1,12 +1,47 @@
 # Changelog
 
 What's new in each version of Wren. The release workflow copies the section
-for the version being released to the top of the GitHub release notes, and
-Wren shows it in the update window ("What's new"). Add a section before
-tagging a new version.
+for the version being released to the top of the GitHub release notes, Wren
+shows it in the update window ("What's new"), and the website
+(wren.leangvakhim.com/releases/) lists every section. Add the section in the
+same commit that bumps the version (CI refuses to release without it), in
+this shape:
+
+    ## 1.2.3
+
+    **Short title.** One sentence about the release.
+
+    ### New
+    - **Name of the feature**: what it does.
+
+    ### Improved
+    - ...
+
+    ### Fixed
+    - ...
+
+Leave out the groups a release doesn't need. The website takes the title and
+sentence from the bold first line, and the date from the GitHub release.
+
+## 0.2.7
+
+**Checked releases.** Every new version is now tested on macOS, Windows and
+Linux before it reaches you.
+
+### Improved
+- **Checked before release**: each new version is built and tested
+  automatically on macOS, Windows and Linux, and only published when all
+  four builds succeeded. Updates then arrive as soon as they're ready.
+- **Clearer release notes**: each version now has a short title, and its
+  changes are grouped into New, Improved and Fixed, here in the update
+  window and on GitHub.
 
 ## 0.2.6
 
+**Design mode.** Ask for a screen, a web page, a dashboard or a component, and
+get one working file next to the chat.
+
+### New
 - **Design mode**: a new **Design** item in the + menu. Ask for a screen,
   a web page, a dashboard or a component and the AI designs it the way
   Claude's artifacts do: one working file in your project's `designs/`
@@ -19,6 +54,8 @@ tagging a new version.
   design that changed (`designs/versions/<name>/`). Step through them with
   ‹ › in the browser panel and press **Restore** to make an older one the
   design again (nothing is lost; the AI is told with your next message).
+
+### Improved
 - **A design guide built in**: the AI is asked for real typography, a
   deliberate palette, light and dark themes, layouts from phone to desktop
   width, keyboard use and believable content, not the generic "AI look".
@@ -27,17 +64,29 @@ tagging a new version.
 
 ## 0.2.5
 
+**Jump to the end.** A round ↓ button brings you back to the newest output.
+
+### New
 - **Jump to the end**: scroll up in a chat and a round ↓ button appears just
   above the message box. Click it to go back to the end; while the AI is
   still working, Wren then keeps following the new output until you scroll
   up again.
 - **"New below" dot**: the button shows an amber dot when new output came in
   below you (it pulses while the AI is working).
-- **On the phone too**: the phone page has the same button, and following
-  new output while you're at the end of a chat works again there.
+
+### Improved
+- **On the phone too**: the phone page has the same button.
+
+### Fixed
+- Following new output while you're at the end of a chat works again on the
+  phone page.
 
 ## 0.2.4
 
+**Copy and edit your messages.** Edit any message you sent and continue from
+there, with a real rewind.
+
+### New
 - **Copy your messages**: a copy icon under every message you sent puts
   the exact text you typed on the clipboard.
 - **Edit your messages**: the pencil icon next to it turns your message
@@ -45,17 +94,22 @@ tagging a new version.
   remove attached files. Everything after that message is removed (Wren
   asks first when later messages would go) and the AI continues as if you
   had sent the edited text there. Edited messages show "Edited".
+- **From your phone**: Copy and Edit in the phone chat too, with the
+  option to keep the attached files.
+
+### Improved
 - **Works while Wren is busy**: editing during a task stops it and
   continues from your edited message.
 - **A real rewind**: Claude Code and Codex go back in their own saved
   conversation, so they no longer remember what came after. Antigravity
   can't go back, so Wren starts it again with a recap of the chat before
   your edit. Files the AI changed are not undone.
-- **From your phone**: Copy and Edit in the phone chat too, with the
-  option to keep the attached files.
 
 ## 0.2.3
 
+**Pause and Resume.** Freeze the AI and its commands exactly where they are.
+
+### New
 - **Pause and Resume**: a **Pause** button next to Stop freezes the AI and
   every command it started (tests, installs…) exactly where they are.
   **Resume** goes on from the same spot. While paused the bird stands still
@@ -67,15 +121,20 @@ tagging a new version.
 - **Write while paused**: messages you send during a pause are **queued**
   and go out when the task finishes. **Edit** puts a queued message back in
   the message box.
+- **From your phone**: Pause / Resume in the phone chat too, and messages
+  sent there during a pause are queued the same way.
+
+### Improved
 - **Long pauses**: there is no time limit. If the AI's connection drops
   during a long pause, Wren asks it once to continue the task. A
   notification reminds you after 10 minutes paused (when Wren is in the
   back).
-- **From your phone**: Pause / Resume in the phone chat too, and messages
-  sent there during a pause are queued the same way.
 
 ## 0.2.2
 
+**The code behind a page.** Preview | Code tabs in the browser panel.
+
+### New
 - **See the code behind a page**: the browser panel now has **Preview | Code**
   tabs. Code shows the whole file of the page you're looking at (for
   example a Visualize animation) with colors and line numbers.
@@ -90,9 +149,10 @@ tagging a new version.
 
 ## 0.2.1
 
-- **Many more folder icons**: the icon picker now has 2,148 built-in icons
-  (all of Lucide), with a search box and categories. Click the icon next to a
-  folder in the sidebar.
+**Thousands of folder icons.** Search 2,148 built-in icons, download thousands
+more, or use emoji and your own pictures.
+
+### New
 - **Download 5,509 more icons** (Tabler) with one click in the picker. Wren
   downloads them once from cdn.jsdelivr.net, checks them and keeps them on
   this computer. Nothing is downloaded unless you click.
@@ -100,8 +160,17 @@ tagging a new version.
 - **Your own pictures as icons**: add a logo or any picture (SVG, PNG, JPEG,
   GIF or WebP, up to 1 MB). Wren keeps a copy in its own data folder.
 
+### Improved
+- **Many more folder icons**: the icon picker now has 2,148 built-in icons
+  (all of Lucide), with a search box and categories. Click the icon next to a
+  folder in the sidebar.
+
 ## 0.2.0
 
+**Wren on your phone.** Approve, answer and start tasks from your phone,
+end-to-end encrypted.
+
+### New
 - **Phone link**: use Wren from your phone. Watch every pane live, allow or
   deny approvals, answer question forms, send messages with photos or files,
   stop a task, start a new task (AI, account, model, permission, folder) and
@@ -114,47 +183,162 @@ tagging a new version.
   database, AI, lab, physics, biology, data, math, …) and a color. Click the
   icon next to a folder in the sidebar. Wren suggests one from the project's
   files until you choose; it also shows in the message box's folder chip.
-- Fixed: when Claude Code went on by itself (after a background command or a
+
+### Fixed
+- When Claude Code went on by itself (after a background command or a
   sub-agent finished), the pane looked finished and said "Message Claude
   Code" while Claude was still working. The pane now shows it as working,
   with the steps, the timer and Stop.
-- Fixed: Claude Code's cost was counted too high from the second message of a
+- Claude Code's cost was counted too high from the second message of a
   conversation onwards (Claude reports a running total; Wren added it up
   again).
-- Fixed: when reading an account's plan limits failed and no numbers were
-  known yet, Wren kept asking again in a loop.
+- When reading an account's plan limits failed and no numbers were known yet,
+  Wren kept asking again in a loop.
 
 ## 0.1.10
 
+**Codex chats stay in Wren.** Wren's chats no longer show up in the Codex app.
+
+### Improved
 - Codex chats now stay only in Wren: Codex no longer saves them in its own
   history, so they don't show up in the Codex app. If Codex has to start
   again in the middle of a chat, Wren gives it the earlier messages from its
-  own copy. Settings → Privacy → "Keep Codex chats only in Wren" (on by
-  default). Chats from earlier versions stay in Codex's history.
+  own copy. Chats from earlier versions stay in Codex's history.
+
+### New
+- Settings → Privacy → **Keep Codex chats only in Wren** (on by default).
 
 ## 0.1.9
 
-- Notifications: Wren tells you when a pane needs your approval, asks you a
-  question, finishes a task, or stops with a problem (an error or a usage
+**Notifications.** Know when a pane needs you while Wren is in the background.
+
+### New
+- **Notifications**: Wren tells you when a pane needs your approval, asks you
+  a question, finishes a task, or stops with a problem (an error or a usage
   limit). They only appear while Wren isn't the window in front, and coming
   back to Wren makes that pane the active one.
-- Settings → Notifications: turn them on or off, choose which kinds you want,
-  play a sound or not, and send a test notification. Each computer keeps its
-  own choice.
+- Settings → **Notifications**: turn them on or off, choose which kinds you
+  want, play a sound or not, and send a test notification. Each computer
+  keeps its own choice.
 
 ## 0.1.8
 
+**Update window.** Wren tells you about a new version, with what's new.
+
+### New
 - Wren checks for a new version a few seconds after it opens (and every 6
   hours while it stays open) and opens an update window by itself, with
   what's new in that version.
-- "Later" hides the window until you open Wren again; the "Update available"
-  button in the top bar stays.
+
+### Improved
+- **Later** hides the window until you open Wren again; the **Update
+  available** button in the top bar stays.
 
 ## 0.1.7
 
+**Change permissions mid-task.** Switch Manual, Auto, Plan or Full access while
+a pane works.
+
+### New
 - Change Manual / Auto / Plan / Full access while a pane is working.
   Claude Code switches at once; Codex and Antigravity use the new mode for
   the rest of the task where they can, and fully from your next message.
+
+### Improved
 - Switching to Auto or Full access allows the approval card that is waiting.
 - Answered question forms and approval cards move into the "Worked for…"
   steps, so the chat stays clean. Open the steps to see them again.
+
+## 0.1.6
+
+**Change folder, keep the chat.** Point a pane at another folder without
+starting over.
+
+### Improved
+- Picking another folder in a pane keeps the conversation. The AI is told
+  the project moved, and the chat moves to the new folder in the sidebar.
+
+## 0.1.5
+
+**Browser panel and Visualize.** A real browser next to every chat, and
+animated explanations.
+
+### New
+- **Browser panel** in every pane: links in answers open right next to the
+  chat. Sign-in pages open in your own browser instead.
+- **Visualize mode**: the AI explains an idea with an animated page you can
+  play, pause and step through. It opens in the panel by itself.
+- **A browser for the AI** (off by default): Claude Code and Codex can open
+  and use web pages in their own private browser.
+
+## 0.1.4
+
+**GitHub accounts.** Pick a GitHub account per pane.
+
+### New
+- Add GitHub accounts with GitHub's own sign-in. Wren never sees the token.
+- Pick a GitHub account in each pane's header. `git push` and `git pull` in
+  that pane use it, without changing your computer's git settings.
+
+### Improved
+- If the GitHub CLI isn't installed, Wren shows how to install it.
+
+## 0.1.3
+
+**Question forms everywhere.** Questions show as forms in every permission
+mode.
+
+### Fixed
+- Claude Code asked its questions as plain text ("1A, 2B") in Auto and Full
+  access. They now show as clickable forms in every mode.
+
+## 0.1.2
+
+**Question forms and smoother chats.** Answer the AI with a click, and switch
+AIs without losing the thread.
+
+### New
+- **Question forms**: when Claude Code or Codex asks you something, answer
+  with buttons and checkboxes. The form folds into a short summary
+  afterwards.
+- **Switching keeps the conversation**: another account of the same AI
+  continues the real session; another AI gets a recap in the same chat.
+- **Copy button** on every code block in answers.
+
+### Improved
+- The message box grows with your text, up to half the pane.
+- Your new message rolls up to the top and the answer comes in below it.
+  Long messages you sent fold with **Show more**.
+
+## 0.1.1
+
+**A clean start and updates.** Starts empty, resets in one click, updates
+itself.
+
+### New
+- **Reset Wren** in Settings removes Wren's data. Your CLIs and their logins
+  are not touched.
+- **Updates in the app**: an **Update available** button installs a new
+  version and restarts Wren.
+
+### Improved
+- Wren starts with no accounts. Add your own, or choose **Use this
+  computer's login**.
+
+## 0.1.0
+
+**First release.** Claude Code, Codex and Antigravity side by side.
+
+### New
+- Up to **four panes**, each running Claude Code, Codex or Antigravity CLI in
+  its own folder, as a chat.
+- **Many accounts per AI**, each signed in through the CLI's own login. When
+  one hits its limit, you pick another; Wren never switches by itself.
+- **Manual, Auto, Plan and Full access**, with approval cards in the chat.
+- **Model and effort picker** with full model names, **plan limits** for the
+  5-hour session and the week, and a **Usage** window with tokens and
+  API-price estimates.
+- **Attach files** by pasting, dropping or picking them. **Study** and
+  **Deep research** modes.
+- Conversations saved **only on your computer**, in a sidebar grouped by
+  folder. Telemetry turned off in every CLI.

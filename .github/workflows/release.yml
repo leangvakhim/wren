@@ -1,11 +1,16 @@
-# Builds Wren for macOS (Apple Silicon + Intel), Windows and Linux, and puts
-# the installers (plus latest.json and signatures for in-app updates) on a
-# DRAFT GitHub release. Review the draft, then press
-# "Publish release" on GitHub to make it public.
+# Builds Wren for macOS (Apple Silicon + Intel), Windows and Linux, puts the
+# installers (plus latest.json and signatures for in-app updates) on a GitHub
+# release, and PUBLISHES it once all four builds succeeded. Installed copies
+# then see the update, and the website switches to the new version.
 #
-# Start it by pushing a version tag that matches tauri.conf.json, e.g.:
-#   git tag v0.1.0 && git push origin v0.1.0
-# or run it by hand: GitHub → Actions → "release" → Run workflow.
+# Normally CI starts it (ci.yml): bump the version in the 5 version files, add
+# the CHANGELOG.md section, push to main. When the checks pass, CI tags the
+# commit and calls this workflow.
+#
+# By hand still works: push a tag that matches tauri.conf.json
+# (git tag v1.2.3 && git push origin v1.2.3), or GitHub → Actions → release →
+# Run workflow. If a build fails, the release stays a draft: fix it, then
+# "Re-run failed jobs" and it is published at the end.
 
 name: release
 
@@ -14,6 +19,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: 'The tag to build, e.g. v1.2.3 (created by ci.yml)'
+        type: string
+        required: true
 
 jobs:
   build:
@@ -35,15 +46,19 @@ jobs:
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
 
       # The release is named after the version in tauri.conf.json, not the tag.
       # A tag like v0.1.3 on a commit that still says 0.1.1 would build 0.1.1
       # again, so stop early unless the tag and all three version files agree.
       - name: Check the tag matches the app version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
         shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
           pkg=$(node -p "require('./package.json').version")
           cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -1)
@@ -130,3 +145,63 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+  # All four builds succeeded: make the release public. (A failed build leaves
+  # the draft; "Re-run failed jobs" runs this again afterwards.)
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # publish the release
+      actions: write    # start the website workflow
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          tag="v$version"
+          id=$(gh api "repos/$REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -1)
+          if [ -z "$id" ]; then
+            echo "::error::No release for $tag found."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$REPO/releases/$id" --jq .draft)" != "true" ]; then
+            echo "$tag is already published."
+            exit 0
+          fi
+          # The updater reads latest.json: it must list all four platforms.
+          asset=$(gh api "repos/$REPO/releases/$id/assets" --paginate --jq '.[] | select(.name == "latest.json") | .id')
+          if [ -z "$asset" ]; then
+            echo "::error::$tag has no latest.json; not publishing."
+            exit 1
+          fi
+          platforms=$(gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$asset" | jq -r '.platforms | keys | join(" ")')
+          echo "latest.json platforms: $platforms"
+          for p in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
+            case " $platforms " in
+              *" $p "*) ;;
+              *) echo "::error::latest.json has no $p; not publishing."; exit 1 ;;
+            esac
+          done
+          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq '"Published " + .name + ": " + .html_url'
+
+      # A release published by this workflow doesn't trigger other workflows
+      # (GitHub rule for its built-in token), so start the website update here.
+      - name: Update the website
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if gh workflow view website.yml -R "$REPO" >/dev/null 2>&1; then
+            gh workflow run website.yml -R "$REPO" --ref main
+            echo "Started the Website workflow."
+          else
+            echo "::warning::No website.yml workflow yet; the website isn't updated."
+          fi
