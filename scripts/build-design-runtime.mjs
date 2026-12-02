@@ -36,11 +36,15 @@ function walk(name, from) {
 }
 for (const top of ['react', 'react-dom', 'lucide-react', 'recharts', 'sucrase', '@tailwindcss/browser']) walk(top, root);
 
+// The output is committed and CI rebuilds it to check it's up to date, so it must come out
+// byte for byte the same on every system: plain code-point order (not the locale's), sorted
+// folder listings, and LF line endings (some packages ship CRLF license files).
+const byCodePoint = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 let text = 'Wren design runtime: third-party licenses\n\n';
-for (const [dir, pkg] of [...seen].sort((a, b) => a[1].name.localeCompare(b[1].name))) {
-  const file = fs.readdirSync(dir).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
+for (const [dir, pkg] of [...seen].sort((a, b) => byCodePoint(a[1].name, b[1].name))) {
+  const file = fs.readdirSync(dir).sort(byCodePoint).find((f) => /^(licen[cs]e|copying)(\.|$)/i.test(f));
   text += `${'='.repeat(72)}\n${pkg.name} ${pkg.version} (${pkg.license ?? 'see below'})\n${'='.repeat(72)}\n`;
-  text += file ? fs.readFileSync(path.join(dir, file), 'utf8').trim() + '\n\n' : '(no license file in the package)\n\n';
+  text += file ? fs.readFileSync(path.join(dir, file), 'utf8').replace(/\r\n?/g, '\n').trim() + '\n\n' : '(no license file in the package)\n\n';
 }
 fs.writeFileSync(path.join(out, 'LICENSES.txt'), text);
 

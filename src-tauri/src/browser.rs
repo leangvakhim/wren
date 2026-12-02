@@ -606,8 +606,9 @@ pub struct Bounds {
     pub w: f64,
     pub h: f64,
     /// Height of Wren's page (CSS `innerHeight`), to find how far macOS
-    /// pushes the page down under the title bar (0 = unknown).
+    /// pushes the page down under the title bar (0 = unknown). Only macOS uses it.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub vh: f64,
 }
 
