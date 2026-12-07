@@ -1,0 +1,7 @@
+# Restarts the relay after wren-relay-update.service checked its new code.
+[Unit]
+Description=Restart the Wren relay with its new version
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl restart wren-relay.service

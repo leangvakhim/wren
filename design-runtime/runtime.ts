@@ -100,18 +100,30 @@ export function compile(source: string, file: string): React.ComponentType {
 
 /** Fetch the design's source (`src`, relative to this page) and show it. */
 export async function render(src: string) {
-  window.addEventListener('error', (e) => showError('This design stopped with an error', e.error ?? e.message));
-  window.addEventListener('unhandledrejection', (e) => showError('This design stopped with an error', e.reason));
   let source: string;
   try {
     const r = await fetch(src, { cache: 'no-store' });
     if (!r.ok) throw new Error(`Couldn't read the design (${r.status}).`);
     source = await r.text();
   } catch (e) {
+    watchErrors();
     showError("Couldn't load this design", e);
     return;
   }
-  const file = decodeURIComponent(src.replace(/[?#].*$/, ''));
+  renderSource(source, decodeURIComponent(src.replace(/[?#].*$/, '')));
+}
+
+let watching = false;
+function watchErrors() {
+  if (watching) return;
+  watching = true;
+  window.addEventListener('error', (e) => showError('This design stopped with an error', e.error ?? e.message));
+  window.addEventListener('unhandledrejection', (e) => showError('This design stopped with an error', e.reason));
+}
+
+/** Show a design from its source text (`file` = its name, e.g. "pricing.tsx"); used by the phone page's sealed preview. */
+export function renderSource(source: string, file: string) {
+  watchErrors();
   let App: React.ComponentType;
   try {
     App = compile(source, file);

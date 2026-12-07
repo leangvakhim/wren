@@ -120,6 +120,10 @@ export interface PhoneRes {
   ok: boolean;
   data?: unknown;
   error?: string;
+  /** Large answers come in parts: `chunk` = part `part` (0-based) of `parts` of the JSON text of `data`. */
+  part?: number;
+  parts?: number;
+  chunk?: string;
 }
 
 export type FromWren = PhoneApp | PhonePane | PhoneReady | PhoneRes;
@@ -171,9 +175,81 @@ export type PhoneRequest =
   | { op: 'new_task'; config: NewTask; text: string; files?: Uploaded[] }
   | { op: 'open_chat'; convId: string }
   | { op: 'models'; provider: Provider; accountId: string }
+  /** The pane's project folder, read-only (Wren picks the folder from the pane; paths are inside it). */
+  | { op: 'changes'; slot: number }
+  | { op: 'diff'; slot: number; path: string }
+  | { op: 'files'; slot: number; path: string }
+  | { op: 'file'; slot: number; path: string }
+  | { op: 'previews'; slot: number }
+  | { op: 'preview'; slot: number; path: string }
   /** The technical info the feedback form shows (the computer's Wren, system and CLIs). */
   | { op: 'feedback_info' }
   /** Feedback to Wren's maker, sent by Wren on the computer. `device` = e.g. "iPhone · Safari". */
   | { op: 'feedback'; kind: 'bug' | 'idea' | 'other'; rating: number | null; message: string; email: string; includeDiagnostics: boolean; files?: Uploaded[]; device: string };
 
 export type ModelList = ModelInfo[];
+
+// ---- the pane's project folder (read-only views on the phone) ----
+
+export interface ProjectEntry {
+  name: string;
+  dir: boolean;
+  size: number;
+  mtime: number;
+}
+
+export interface ProjectListing {
+  /** Folder inside the project ('' = the project folder). */
+  path: string;
+  entries: ProjectEntry[];
+  truncated: boolean;
+}
+
+export interface ProjectFile {
+  kind: 'text' | 'image' | 'binary' | 'too_big';
+  name: string;
+  path: string;
+  size: number;
+  mtime: number;
+  text: string | null;
+  /** data: URL (pictures). */
+  data: string | null;
+}
+
+export interface ProjectChange {
+  path: string;
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked';
+  added: number | null;
+  removed: number | null;
+}
+
+/** A file the AI edited in this chat (for folders that aren't git projects). */
+export interface AiEdit {
+  /** Path inside the project when it is inside it, else as the AI wrote it. */
+  path: string;
+  inside: boolean;
+  /** What the edit tools answered, newest last. */
+  results: string[];
+}
+
+export interface ProjectChanges {
+  git: boolean;
+  files: ProjectChange[];
+  truncated: boolean;
+  /** Only when `git` is false. */
+  edits?: AiEdit[];
+}
+
+export interface PreviewItem {
+  path: string;
+  name: string;
+  kind: 'visual' | 'design';
+  mtime: number;
+}
+
+export interface PreviewPage {
+  /** 'html' = a page, 'react' = a design component. */
+  kind: 'html' | 'react';
+  name: string;
+  text: string;
+}

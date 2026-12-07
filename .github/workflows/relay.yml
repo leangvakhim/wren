@@ -1,0 +1,99 @@
+# Tests the phone relay and the phone page, and uploads both to
+# remote.wren.leangvakhim.com. Set-up and secrets: website/deploy.md, Part 10.
+#
+# Runs when the relay, the phone page or the shared code they use change on
+# main, or when you press "Run workflow" (Actions → Relay). The upload only
+# happens when the repository variable RELAY_DEPLOY is 'true'.
+name: Relay
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'relay/**'
+      - 'phone/**'
+      - 'src/lib/**'
+      - 'design-runtime/**'
+      - 'src-tauri/design-runtime/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/relay.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: relay-deploy
+  cancel-in-progress: false
+
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+
+      - name: Install
+        run: |
+          npm ci --no-audit --no-fund
+          npm ci --prefix relay --no-audit --no-fund
+
+      - name: Check and build the phone page
+        run: |
+          npm run check:phone
+          npm run build:phone
+
+      - name: Test the relay
+        run: |
+          npm test --prefix relay
+          node --no-warnings relay/scripts/check.mjs relay/src
+
+      - name: Upload to the server
+        if: vars.RELAY_DEPLOY == 'true'
+        env:
+          RELAY_SSH_KEY: ${{ secrets.RELAY_SSH_KEY }}
+          WEBSITE_KNOWN_HOSTS: ${{ secrets.WEBSITE_KNOWN_HOSTS }}
+          WEBSITE_HOST: ${{ vars.WEBSITE_HOST }}
+          WEBSITE_PORT: ${{ vars.WEBSITE_PORT }}
+        run: |
+          if [ -z "$RELAY_SSH_KEY" ] || [ -z "$WEBSITE_KNOWN_HOSTS" ] || [ -z "$WEBSITE_HOST" ]; then
+            echo "::error::Set RELAY_SSH_KEY, WEBSITE_KNOWN_HOSTS (secrets) and WEBSITE_HOST (variable). See website/deploy.md, Part 10."
+            exit 1
+          fi
+          # What the server runs: the code, the built phone page and the production packages.
+          stage="$RUNNER_TEMP/relay"
+          mkdir -p "$stage"
+          cp -R relay/package.json relay/package-lock.json relay/src relay/public "$stage/"
+          npm ci --omit=dev --no-audit --no-fund --prefix "$stage"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$RELAY_SSH_KEY" > ~/.ssh/relay_key
+          chmod 600 ~/.ssh/relay_key
+          printf '%s\n' "$WEBSITE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # The server only lets this key run rrsync into /opt/wren-relay/app (write-only);
+          # new code in src/ restarts the relay (wren-relay-update.path).
+          rsync -rlcz --delete --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $HOME/.ssh/relay_key -p ${WEBSITE_PORT:-22} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes" \
+            "$stage/" "wren-relay-deploy@${WEBSITE_HOST}:"
+          rm -f ~/.ssh/relay_key
+
+      - name: Check the live relay
+        if: vars.RELAY_DEPLOY == 'true'
+        env:
+          RELAY_URL: ${{ vars.RELAY_URL }}
+        run: |
+          url="${RELAY_URL:-https://remote.wren.leangvakhim.com}"
+          want="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' relay/public/index.html | head -1)"
+          for _ in 1 2 3 4 5 6; do
+            if curl -fsS "$url/healthz" >/dev/null && curl -fsS "$url/" | grep -q "$want" \
+              && curl -fsSI "$url/preview.html" | grep -qi "connect-src 'none'"; then
+              echo "Live: $url serves this phone page ($want), the relay answers, previews are sealed"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$url doesn't serve this build (or /healthz failed). On the server: sudo journalctl -u wren-relay -n 30 --no-pager"
+          exit 1

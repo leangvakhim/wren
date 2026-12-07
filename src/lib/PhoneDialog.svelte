@@ -119,7 +119,7 @@
 
       <label class="field">
         <span>Relay address</span>
-        <input type="url" bind:value={relay} placeholder="https://remote.example.com" spellcheck="false" autocomplete="off" />
+        <input type="url" bind:value={relay} placeholder="https://remote.wren.leangvakhim.com" spellcheck="false" autocomplete="off" />
       </label>
       <label class="field">
         <span>Access key {#if view.has_key}<small>(saved; type a new one to replace it)</small>{/if}</span>
@@ -139,8 +139,9 @@
       </div>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <p class="note">
-        The relay runs on your own server; only your Wren copies with its access key can use it.
-        To make a key, run <code>npm run key</code> in Wren's <code>relay</code> folder.
+        The relay only lets in Wren copies that have its access key. For the relay on Wren's website, the key is
+        printed by <code>setup-relay.sh</code> on the server (website/deploy.md, Part 10). Running your own relay?
+        Change the address and make a key with <code>npm run key</code> in Wren's <code>relay</code> folder.
       </p>
     </section>
 

@@ -1,6 +1,6 @@
 /**
- * Wren relay on Node (local testing, or a Docker server). Serves the phone
- * page from ./public and the two WebSocket endpoints:
+ * Wren relay on Node (remote.wren.leangvakhim.com, local testing, or your own
+ * server). Serves the phone page from ./public and the two WebSocket endpoints:
  *   /host   one Wren (needs an access key)
  *   /phone  phones (?room=…); everything they send is end-to-end encrypted
  *
@@ -38,6 +38,7 @@ if (!KEYS.length) {
 const relay = new Relay(KEYS);
 
 const TYPES: Record<string, string> = {
+  '.txt': 'text/plain; charset=utf-8',
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -58,6 +59,16 @@ const SECURITY_HEADERS = {
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
 };
 
+/** The sealed preview (phone page → Previews): pages the AI made may run their own
+ *  scripts, but only scripts from this relay, and nothing may connect anywhere. */
+function previewHeaders(host: string): Record<string, string> {
+  const self = /^[A-Za-z0-9.-]+(:\d+)?$/.test(host) ? `https://${host} http://${host}` : "'none'";
+  return {
+    ...SECURITY_HEADERS,
+    'Content-Security-Policy': `default-src 'none'; script-src ${self} 'unsafe-inline' 'unsafe-eval'; style-src ${self} 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; worker-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors ${self}`,
+  };
+}
+
 async function serveFile(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
   if (url.pathname === '/healthz') {
@@ -77,7 +88,7 @@ async function serveFile(req: IncomingMessage, res: ServerResponse) {
     const body = await readFile(file);
     const ext = extname(file);
     res.writeHead(200, {
-      ...SECURITY_HEADERS,
+      ...(path === '/preview.html' ? previewHeaders(req.headers.host ?? '') : SECURITY_HEADERS),
       'Content-Type': TYPES[ext] ?? 'application/octet-stream',
       // The page and service worker always check for updates; hashed assets are kept.
       'Cache-Control': /\/assets\//.test(path) ? 'public, max-age=31536000, immutable' : 'no-cache',

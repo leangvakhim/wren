@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Main view only (not the browser panel): core APIs, the native folder picker, in-app updates, system notifications, and Wren's own commands (including the phone link).",
+  "description": "Main view only (not the browser panel): core APIs, the native folder picker, in-app updates, system notifications, opening at login, and Wren's own commands (including the phone link).",
   "webviews": [
     "main"
   ],
@@ -12,6 +12,7 @@
     "updater:default",
     "process:allow-restart",
     "notification:default",
+    "autostart:default",
     "allow-open-pane",
     "allow-update-pane",
     "allow-send-message",
@@ -94,6 +95,12 @@
     "allow-remote-send",
     "allow-remote-push",
     "allow-feedback-info",
-    "allow-send-feedback"
+    "allow-send-feedback",
+    "allow-project-list",
+    "allow-project-read",
+    "allow-project-changes",
+    "allow-project-diff",
+    "allow-project-previews",
+    "allow-project-preview"
   ]
 }

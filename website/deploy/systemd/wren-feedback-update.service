@@ -5,5 +5,8 @@ Description=Restart the Wren feedback receiver with its new version
 
 [Service]
 Type=oneshot
+# The first change is seen while rsync is still writing: let the upload finish,
+# so the check below sees the new files (not the old ones about to be replaced).
+ExecStartPre=/bin/sleep 5
 ExecStartPre=/usr/bin/python3 -I -c "import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())" /opt/wren-feedback/app/wren_feedback.py
 ExecStart=/usr/bin/systemctl restart wren-feedback.service

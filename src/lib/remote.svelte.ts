@@ -1,6 +1,7 @@
 import { invoke, Channel } from '@tauri-apps/api/core';
 import type { ModelInfo, Msg, SentFile } from './types';
-import type { NewTask, PanePatch, PhoneApp, PhoneMsg, PhonePaneMeta, PhoneRequest, Uploaded } from './remoteTypes';
+import type { AiEdit, NewTask, PanePatch, PhoneApp, PhoneMsg, PhonePaneMeta, PhoneRequest, ProjectChanges, Uploaded } from './remoteTypes';
+import { stepLabel } from './chatView';
 
 /** Phone link state from Rust (src-tauri/src/remote/mod.rs). */
 export interface RemoteDevice {
@@ -302,6 +303,23 @@ async function run(conn: number, c: Conn, r: PhoneRequest): Promise<unknown> {
     }
     case 'models':
       return invoke<ModelInfo[]>('list_models', { provider: r.provider, accountId: r.accountId });
+    case 'changes': {
+      const h = pane(r.slot);
+      const root = rootOf(h);
+      const c = await invoke<ProjectChanges>('project_changes', { root });
+      if (!c.git) c.edits = aiEdits(h.messages(), root);
+      return c;
+    }
+    case 'diff':
+      return invoke<string>('project_diff', { root: rootOf(pane(r.slot)), path: String(r.path ?? '') });
+    case 'files':
+      return invoke('project_list', { root: rootOf(pane(r.slot)), path: String(r.path ?? '') });
+    case 'file':
+      return invoke('project_read', { root: rootOf(pane(r.slot)), path: String(r.path ?? '') });
+    case 'previews':
+      return invoke('project_previews', { root: rootOf(pane(r.slot)) });
+    case 'preview':
+      return invoke('project_preview', { root: rootOf(pane(r.slot)), path: String(r.path ?? '') });
     case 'feedback_info':
       return invoke('feedback_info');
     case 'feedback':
@@ -321,12 +339,56 @@ async function run(conn: number, c: Conn, r: PhoneRequest): Promise<unknown> {
   }
 }
 
+/** The pane's project folder: the phone only ever sees inside it. */
+function rootOf(h: PaneRemote): string {
+  const cwd = h.meta().cwd;
+  if (!cwd) throw new Error('This pane has no project folder.');
+  return cwd;
+}
+
+/** Files the AI edited in this chat, from its steps (for folders without git). */
+function aiEdits(msgs: Msg[], root: string): AiEdit[] {
+  const byPath = new Map<string, AiEdit>();
+  const base = root.replace(/[\\/]+$/, '');
+  let total = 0;
+  for (const m of msgs) {
+    if (m.role !== 'tool' || !m.detail) continue;
+    const { label } = stepLabel(m);
+    if (!label.startsWith('Edited') && !label.startsWith('Wrote')) continue;
+    for (const raw of m.detail.split(/,\s+/)) {
+      const p = raw.trim();
+      if (!p) continue;
+      const under = p.startsWith(base + '/') || p.startsWith(base + '\\');
+      const inside = under || !/^([\\/]|[A-Za-z]:)/.test(p);
+      const rel = under ? p.slice(base.length + 1).replace(/\\/g, '/') : p;
+      const e = byPath.get(rel) ?? { path: rel, inside, results: [] };
+      if (m.result && total < 300_000) {
+        const r = m.result.slice(0, 20_000);
+        e.results.push(r);
+        total += r.length;
+      }
+      byPath.set(rel, e);
+    }
+  }
+  return [...byPath.values()];
+}
+
+/** Answers above this many characters go to the phone in parts (Wren seals at most 700 KB per message). */
+const PART = 200_000;
+
+async function reply(conn: number, id: number | undefined, data: unknown) {
+  const text = JSON.stringify(data ?? null);
+  if (text.length <= PART) return sendTo(conn, { t: 'res', id, ok: true, data: data ?? null });
+  const parts = Math.ceil(text.length / PART);
+  for (let i = 0; i < parts; i++) await sendTo(conn, { t: 'res', id, ok: true, part: i, parts, chunk: text.slice(i * PART, (i + 1) * PART) });
+}
+
 async function onRequest(conn: number, msg: { id?: number } & PhoneRequest) {
   const c = conns.get(conn);
   if (!c) return;
   try {
     const data = await run(conn, c, msg);
-    sendTo(conn, { t: 'res', id: msg.id, ok: true, data: data ?? null });
+    await reply(conn, msg.id, data);
   } catch (e) {
     sendTo(conn, { t: 'res', id: msg.id, ok: false, error: e instanceof Error ? e.message : String(e) });
   }

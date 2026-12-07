@@ -35,6 +35,7 @@ Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in 
 - [ ] Part 7: (read once) updating the site and releasing Wren
 - [ ] Part 8 (later): Cloudflare proxy
 - [ ] Part 9: feedback inbox (for Wren's Feedback button)
+- [ ] Part 10: phone relay at remote.wren.leangvakhim.com (use Wren from your phone)
 
 ---
 
@@ -52,6 +53,10 @@ Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in 
 | `website/feedback/wren_feedback.py` | The feedback receiver behind `/api/feedback` (Part 9), with its tests |
 | `website/deploy/setup-feedback.sh` | One-time setup of the feedback inbox (Part 9) |
 | `website/deploy/systemd/`, `website/deploy/nginx/wren-feedback.conf` | Its service and Nginx address, installed by that script |
+| `relay/` | The phone relay (Part 10): passes end-to-end encrypted messages between Wren and your phone, and serves the phone page (`npm run build:phone` builds it into `relay/public`) |
+| `website/deploy/setup-relay.sh` | One-time setup of the relay at `remote.wren.leangvakhim.com` (Part 10) |
+| `website/deploy/nginx/wren-relay.conf`, `website/deploy/systemd/wren-relay*` | The relay's Nginx site and services, installed by that script |
+| `.github/workflows/relay.yml` | Tests the relay and the phone page and uploads them (Part 10) |
 | `CHANGELOG.md` | Now also gives each release a title and New / Improved / Fixed groups (format at the top of the file) |
 
 > From now on the real website is `website/src/`. The files in `designs/` stay as drafts. If you change a design in Wren's Design mode, ask for the same change in `website/src/` too, or copy it over.
@@ -439,6 +444,142 @@ Then set `FEEDBACK_DEPLOY` to `false` on GitHub. Wren's Feedback button then say
 
 ---
 
+## Part 10 — Phone relay (use Wren from your phone)
+
+With this, your phone can reach Wren on your Mac from anywhere: chat with the open panes, answer approvals and questions, start tasks, see what changed, browse the project's files, and open the visuals and designs the AI made. The phone uses a web page, so there's no app to install. The pieces:
+
+```
+phone ──https──▶ remote.wren.leangvakhim.com (relay) ◀──https── Wren on your Mac
+         everything inside is end-to-end encrypted: the relay can't read it and stores nothing
+```
+
+| | |
+|---|---|
+| Address | **`https://remote.wren.leangvakhim.com`** (its own grey Cloudflare record and certificate) |
+| Relay | `/opt/wren-relay/app` on **Node 24 LTS** (`/opt/node`, from nodejs.org, checksum checked), service `wren-relay` on `127.0.0.1:18787`, a throw-away system user that can't write anywhere |
+| Who can use it | Only Wren copies that have the **access key**. The server keeps it root-only in `/etc/wren-relay/access-key`. Phones need no key, but can't do anything until you pair them in Wren and click **Allow** on the Mac. |
+| Updates | GitHub Actions (**Actions → Relay**) tests the relay and the phone page, then uploads them with a key that can only write into `/opt/wren-relay/app`. New relay code is checked first and only then loaded. A new phone page needs no restart. |
+
+Time needed: about 20 minutes, plus pairing your phone. The website, the feedback inbox and Sitelet keep running.
+
+### 10.1 Cloudflare: add the record
+
+Cloudflare → **leangvakhim.com** → **DNS** → **Records** → **Add record**:
+
+| Type | Name | IPv4 address | Proxy status |
+|---|---|---|---|
+| A | `remote.wren` | `169.58.206.89` | **DNS only (grey)** |
+
+Keep it **grey**. Cloudflare's free certificate doesn't cover two-level names like `remote.wren.…`, so an orange record would break HTTPS. The server's own Let's Encrypt certificate covers it instead.
+
+```bash
+# 💻 Mac, after a minute
+dig +short remote.wren.leangvakhim.com      # ✅ 169.58.206.89
+```
+
+### 10.2 💻 Build the phone page and copy the files
+
+```bash
+# 💻 Mac, in the Wren folder
+npm run build:phone
+rsync -a --exclude node_modules relay website/deploy vakhim@169.58.206.89:~/wren/ --relative
+ssh vakhim@169.58.206.89 'ls ~/wren/relay ~/wren/relay/public ~/wren/website/deploy'
+```
+
+✅ `relay` shows `package.json  public  scripts  src …`, `relay/public` shows `index.html  preview.html  design …`, and `website/deploy` shows `setup-relay.sh` among the others.
+
+### 10.3 🖥️ Set up the relay
+
+```bash
+ssh vakhim@169.58.206.89
+cd ~/wren
+sudo bash website/deploy/setup-relay.sh remote.wren.leangvakhim.com YOUR_EMAIL
+```
+
+It goes through five steps:
+
+1. **Packages**: all already there.
+2. **Node 24 LTS**: downloads the newest 24.x from nodejs.org, checks it against the published checksum, and unpacks it in `/opt`. Ubuntu's own Node is too old for the relay.
+3. **Relay**: copies it to `/opt/wren-relay/app`, installs its one package (`ws`), makes the **access key**, and starts the service `wren-relay`.
+4. **HTTPS and Nginx**: gets a Let's Encrypt certificate for `remote.wren.leangvakhim.com` and adds the site (port 443 on `169.58.206.89` only, next to the website, Sitelet and Tailscale).
+5. **Upload key for GitHub**: write-only into `/opt/wren-relay/app`.
+
+✅ It ends with **`==> Done`** and prints:
+
+- **`Access key  wren_…`**: you paste this into Wren in 10.6. The script shows it again whenever you run it.
+- a **private key** between dashed lines (**`RELAY_SSH_KEY`**), printed **once**.
+- the GitHub variables **`RELAY_URL`** and **`RELAY_DEPLOY`**.
+
+❌ **`… doesn't resolve yet`** / **`points to …`**: see 10.1 (wait, or make the record grey).
+❌ **`The phone page isn't built`** / **`no design/ folder`**: do 10.2 again (`npm run build:phone` first).
+❌ **`The relay didn't start`**: `sudo journalctl -u wren-relay -n 30 --no-pager`, and tell Claude what it says.
+
+### 10.4 Check
+
+```bash
+# 💻 Mac
+curl -s https://remote.wren.leangvakhim.com/healthz        # ✅ {"rooms":0,"phones":0}
+curl -sI https://remote.wren.leangvakhim.com/preview.html | grep -i "connect-src 'none'"   # ✅ one line
+```
+
+Open <https://remote.wren.leangvakhim.com> on your phone. ✅ The page **"Pair with Wren"** asks you to scan the code from Wren.
+
+### 10.5 Add the key on GitHub
+
+<https://github.com/leangvakhim/wren> → **Settings** → **Secrets and variables** → **Actions**:
+
+| Tab | Name | Value |
+|---|---|---|
+| Secrets | `RELAY_SSH_KEY` | The private key from 10.3, BEGIN and END lines included |
+| Variables | `RELAY_URL` | `https://remote.wren.leangvakhim.com` |
+| Variables | `RELAY_DEPLOY` | `true` (add it last) |
+
+Then **Actions** → **Relay** → **Run workflow**. ✅ Green, ending with `Live: https://remote.wren.leangvakhim.com serves this phone page …`.
+
+### 10.6 Pair your phone
+
+The phone link's new parts (Changes, Files, Previews, the relay address) are in Wren **0.3.0**. Until it's released, run Wren from source on the Mac:
+
+```bash
+# 💻 Mac, in the Wren folder
+npm run tauri dev
+```
+
+1. **Phone** (top bar). The relay address is already `https://remote.wren.leangvakhim.com`. Paste the **access key** from 10.3, then **Turn on**. ✅ The status turns green (**Online**).
+2. **iPhone, if you want notifications**: open <https://remote.wren.leangvakhim.com> in Safari → Share → **Add to Home Screen**, then open **Wren** from the Home Screen. An iPhone keeps Home Screen apps separate from Safari, so pair from where you'll use it. Android/Chrome: just open the link.
+3. On the Mac: **Show pairing code**. On the phone: scan it with the camera (or **paste the pairing link**: Mac → **Copy link**, send it to yourself).
+4. Give the phone a name → **Pair**. On the Mac, click **Allow**. ✅ The phone shows the open panes.
+5. Try it: send a message to a pane; open **Changes**, **Files** and **Previews** in a pane; answer an approval; in the phone's **Settings**, turn **Notifications** on.
+
+### 10.7 While you're away
+
+Wren on the Mac must be running and awake. The phone talks to it, not to the AI directly.
+
+- Wren → **Settings** → **Start** → **Open Wren when I log in**, so after a restart the phone link comes back by itself.
+- Wren → **Phone** → **Keep this computer awake** (on by default) stops idle sleep while the link is on.
+- **Closing a MacBook's lid still makes it sleep.** Leave it open, or plug in power and an external display. On power, **System Settings → Battery → Options → Prevent automatic sleeping when the display is off** also helps.
+- If the Mac sleeps or Wren is closed, the phone says **"… is asleep or Wren is closed · Last seen 3:12 PM"** and reconnects by itself when the Mac is back.
+
+### 10.8 Everyday
+
+- **Updates**: pushing changes to the relay or the phone page updates the server by itself (**Actions → Relay**). A phone reloads the new page the next time it opens it.
+- **New access key** (e.g. a laptop was lost): 🖥️ `sudo bash website/deploy/setup-relay.sh --new-access-key remote.wren.leangvakhim.com YOUR_EMAIL`, then paste the new key in Wren → Phone on each of your Macs. Old keys stop working at once.
+- **Remove a phone**: Wren → Phone → paired phones → **Remove**.
+- **Node security updates**: 🖥️ the same setup command with `--update-node` (installs the newest 24.x).
+- **Status**: 🖥️ `sudo systemctl status wren-relay`, `sudo journalctl -u wren-relay -n 30 --no-pager`. The relay logs no messages (it can't read them anyway).
+
+**Turning the relay off:**
+
+```bash
+# 🖥️ Server
+sudo systemctl disable --now wren-relay wren-relay-update.path
+sudo rm /etc/nginx/sites-enabled/wren-relay && sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then set `RELAY_DEPLOY` to `false` on GitHub and turn the phone link off in Wren. To remove everything: also `sudo certbot delete --cert-name remote.wren.leangvakhim.com`, `sudo rm -rf /opt/wren-relay /etc/wren-relay /etc/systemd/system/wren-relay* /etc/nginx/sites-available/wren-relay`, `sudo userdel -r wren-relay-deploy`, and delete the Cloudflare record.
+
+---
+
 ## Taking the website down (if you ever need to)
 
 ```bash
@@ -476,6 +617,12 @@ Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in C
 | Wren: **"The feedback server … isn't answering"** | 🖥️ `sudo systemctl status wren-feedback`, then `sudo systemctl restart wren-feedback`. Messages already received are safe in the spool. |
 | Actions: `Set FEEDBACK_SSH_KEY …` | A secret or variable from 9.5 is missing. |
 | Actions: **Check the feedback receiver** fails after an upload | The new receiver didn't start. 🖥️ `sudo journalctl -u wren-feedback-update -u wren-feedback -n 30 --no-pager`. |
+| Wren → Phone: **"access key not accepted"** | The key in Wren isn't the one on the server. 🖥️ Run `setup-relay.sh` again (same command, it shows the key) and paste it. |
+| Wren → Phone stays **Connecting…** | 🖥️ `sudo systemctl status wren-relay`. From the Mac: `curl -s https://remote.wren.leangvakhim.com/healthz`. |
+| Phone: **"… is asleep or Wren is closed"** | Wren isn't running, isn't connected (Wren → Phone shows the status), or the Mac is asleep (Part 10.7). |
+| Phone: the page doesn't load or has no padlock | The `remote.wren` record must be **grey** (Part 10.1). |
+| Actions: **Relay** → `Set RELAY_SSH_KEY …` | A secret or variable from 10.5 is missing. |
+| Actions: **Check the live relay** fails after an upload | The new code didn't load. 🖥️ `sudo journalctl -u wren-relay-update -u wren-relay -n 30 --no-pager` (a check refuses code that doesn't parse; the old relay keeps running). |
 | The site shows an old Wren version | The release is still a draft (a build failed: **Actions → CI**, fix it, **Re-run failed jobs**), or run **Actions → Website → Run workflow**. |
 
 ---
@@ -489,4 +636,5 @@ Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in C
 - [ ] GitHub → Actions → **Website**: the last run is green, including **Upload** and **Check**
 - [ ] The private key from Part 4 is only in GitHub's secrets, nowhere else
 - [ ] (Part 9) A test message became an issue in `leangvakhim/wren-feedback`, and **Website** runs show the feedback steps green
+- [ ] (Part 10) `https://remote.wren.leangvakhim.com/healthz` answers, the **Relay** workflow is green, and your phone is paired
 - [ ] Tell Claude it's live, so task 13 in `AGENTS-local.md` can be marked `done`

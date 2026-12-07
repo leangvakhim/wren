@@ -1,0 +1,12 @@
+# Restarts the relay when GitHub Actions uploads new relay code into
+# /opt/wren-relay/app/src (relay.yml). A new phone page (public/) needs no
+# restart: the relay reads its files on every request.
+[Unit]
+Description=Watch for a new version of the Wren relay
+
+[Path]
+PathChanged=/opt/wren-relay/app/src
+Unit=wren-relay-update.service
+
+[Install]
+WantedBy=multi-user.target

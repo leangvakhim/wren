@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Project from './Project.svelte';
   import { onDestroy, tick } from 'svelte';
   import PeckingWren from '../../src/lib/PeckingWren.svelte';
   import QuestionCard from '../../src/lib/QuestionCard.svelte';
@@ -11,6 +12,14 @@
   import { fmtSize, folderOf } from './util';
 
   let { slot, onback }: { slot: number; onback: () => void } = $props();
+
+  const PANE_TABS = [
+    { key: 'chat', label: 'Chat' },
+    { key: 'changes', label: 'Changes' },
+    { key: 'files', label: 'Files' },
+    { key: 'previews', label: 'Previews' },
+  ] as const;
+  let tab = $state<'chat' | 'changes' | 'files' | 'previews'>('chat');
 
   const ps = $derived(link.panes[slot]);
   const meta = $derived(ps?.meta ?? link.app?.panes.find((p) => p.slot === slot));
@@ -267,6 +276,15 @@
     <span class="chip muted">Change…</span>
   </button>
 
+  <div class="tabs ptabs" role="tablist" aria-label="Pane views">
+    {#each PANE_TABS as t (t.key)}
+      <button role="tab" aria-selected={tab === t.key} class:on={tab === t.key} onclick={() => (tab = t.key)}>{t.label}</button>
+    {/each}
+  </div>
+
+  {#if tab !== 'chat'}
+    <Project {slot} bind:tab {label} />
+  {:else}
   {#if meta.problem}<p class="banner">{meta.problem}</p>{/if}
   {#if meta.waitingLimit}
     <div class="banner">
@@ -345,6 +363,7 @@
       </button>
     </div>
   </footer>
+  {/if}
 
   {#if showSettings}
     <PaneSettings {slot} {meta} onclose={() => (showSettings = false)} />

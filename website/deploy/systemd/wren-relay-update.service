@@ -1,0 +1,25 @@
+# Started by wren-relay-update.path when GitHub Actions uploaded new code.
+# It only CHECKS the new code, as a throw-away user that can't change
+# anything; if the code parses, wren-relay-restart.service restarts the relay.
+# Code that doesn't parse is not loaded: the running relay keeps its version.
+# (check.mjs is installed by setup-relay.sh, root-owned, outside the upload folder.)
+[Unit]
+Description=Check a new version of the Wren relay
+OnSuccess=wren-relay-restart.service
+
+[Service]
+Type=oneshot
+# The first change is seen while rsync is still writing: let the upload finish,
+# so the check sees the new files (not the old ones about to be replaced).
+ExecStartPre=/bin/sleep 5
+ExecStart=/opt/node/bin/node --no-warnings /opt/wren-relay/check.mjs /opt/wren-relay/app/src
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+SystemCallFilter=@system-service

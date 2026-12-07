@@ -13,6 +13,7 @@ mod limits;
 mod link;
 mod login;
 mod models;
+mod project;
 mod providers;
 mod remote;
 mod reports;
@@ -762,6 +763,43 @@ async fn send_feedback(store: State<'_, attachments::Store>, report: feedback::R
     feedback::send(&store, report, &feedback::endpoint()).await
 }
 
+// ---------------- project views (the phone page) ----------------
+// `root` is the pane's folder, chosen by Wren's own bridge (src/lib/remote.svelte.ts).
+
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn project_list(root: String, path: String) -> Result<project::Listing, String> {
+    blocking(move || project::list(&root, &path)).await
+}
+
+#[tauri::command]
+async fn project_read(root: String, path: String) -> Result<project::FileView, String> {
+    blocking(move || project::read(&root, &path)).await
+}
+
+#[tauri::command]
+async fn project_changes(root: String) -> Result<project::Changes, String> {
+    blocking(move || project::changes(&root)).await
+}
+
+#[tauri::command]
+async fn project_diff(root: String, path: String) -> Result<String, String> {
+    blocking(move || project::diff(&root, &path)).await
+}
+
+#[tauri::command]
+async fn project_previews(root: String) -> Result<Vec<project::PreviewItem>, String> {
+    blocking(move || project::previews(&root)).await
+}
+
+#[tauri::command]
+async fn project_preview(root: String, path: String) -> Result<project::Preview, String> {
+    blocking(move || project::preview(&root, &path)).await
+}
+
 // ---------------- phone link ----------------
 
 #[tauri::command]
@@ -843,6 +881,9 @@ pub fn run() {
             // In-app updates: checks the latest GitHub release (signed with the owner's key).
             #[cfg(desktop)]
             app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            // Settings → "Open Wren when I log in" (off until the user turns it on).
+            #[cfg(desktop)]
+            app.handle().plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))?;
             let data = app.path().app_data_dir()?;
             app.manage(AccountStore::load(&data));
             app.manage(GithubStore::load(&data));
@@ -939,7 +980,13 @@ pub fn run() {
             remote_send,
             remote_push,
             feedback_info,
-            send_feedback
+            send_feedback,
+            project_list,
+            project_read,
+            project_changes,
+            project_diff,
+            project_previews,
+            project_preview
         ])
         .build(tauri::generate_context!())
         .expect("error while building Wren");

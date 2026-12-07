@@ -23,6 +23,31 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.0
+
+**Wren on your phone.** Use Wren from anywhere through a web page on your
+phone, no app to install, end-to-end encrypted through remote.wren.leangvakhim.com.
+
+### New
+- **Phone link ready to use**: Wren's Phone window now uses Wren's own relay at
+  remote.wren.leangvakhim.com. Paste the access key, scan the pairing code, and
+  chat with your open panes, answer approvals and questions, and start tasks
+  from your phone.
+- **Changes on the phone**: see which files changed since the last commit, with
+  a colored diff for each. In folders without git, the files the AI edited in
+  the chat.
+- **Files on the phone**: browse the pane's project folder and read files and
+  pictures (read-only; hidden files like .env and key files are never shown).
+- **Previews on the phone**: open the visuals and designs the AI made, in a
+  sealed view that can't reach your phone's data or the internet.
+- **Open Wren when I log in**: a new setting, so after a restart Wren and the
+  phone link come back by themselves.
+
+### Improved
+- **When the computer is away**: the phone says your computer is asleep or Wren
+  is closed, and when it was last seen, instead of only "Reconnecting".
+- **Large files reach the phone**: answers bigger than one message are sent in parts.
+
 ## 0.2.9
 
 **Send feedback.** Tell the maker of Wren what works, what doesn't, and what

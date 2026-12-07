@@ -4,6 +4,7 @@
   import { checkForUpdate, updater } from './updater.svelte';
   import { notifyState, testNotification } from './notify.svelte';
   import { openFeedback } from './feedback.svelte';
+  import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from '@tauri-apps/plugin-autostart';
   import { PROVIDERS, type Provider } from './types';
 
   let { open = $bindable(false), installed }: { open: boolean; installed: Partial<Record<Provider, string | null>> } = $props();
@@ -45,6 +46,23 @@
   let testState = $state<'idle' | 'sent' | 'failed'>('idle');
   async function sendTest() {
     testState = (await testNotification()) ? 'sent' : 'failed';
+  }
+
+  // ---- Open at login ----
+  let atLogin = $state(false);
+  let atLoginError = $state<string | null>(null);
+  $effect(() => {
+    if (open) autostartEnabled().then((v) => (atLogin = v)).catch(() => {});
+  });
+  async function setAtLogin(on: boolean) {
+    atLoginError = null;
+    try {
+      await (on ? enableAutostart() : disableAutostart());
+      atLogin = await autostartEnabled();
+    } catch (e) {
+      atLogin = !on;
+      atLoginError = String(e);
+    }
   }
 
   // ---- Reset Wren ----
@@ -162,6 +180,15 @@
       full output of commands it ran before. Applies the next time a pane starts Codex. Chats Wren made earlier stay in
       Codex's history.
     </p>
+  </section>
+
+  <section>
+    <h3>Start</h3>
+    <label class="check first">
+      <input type="checkbox" checked={atLogin} onchange={(e) => setAtLogin(e.currentTarget.checked)} />
+      <span><b>Open Wren when I log in</b><br /><small>After a restart, Wren opens by itself and the phone link reconnects, so your phone can reach it while you're away.</small></span>
+    </label>
+    {#if atLoginError}<p class="err" role="alert">{atLoginError}</p>{/if}
   </section>
 
   <section>

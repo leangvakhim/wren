@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Logo from '../../src/lib/Logo.svelte';
   import { PROVIDERS } from '../../src/lib/types';
-  import { boot, deviceName, isIOS, link, pair, reconnectNow, request, sendVisible, standalone, unpair, usePairLink, watch } from './link.svelte';
+  import { boot, computerAway, deviceName, isIOS, link, pair, reconnectNow, request, sendVisible, standalone, unpair, usePairLink, watch } from './link.svelte';
   import Chat from './Chat.svelte';
   import NewTask from './NewTask.svelte';
   import Settings from './Settings.svelte';
@@ -16,6 +16,17 @@
   let pasteError = $state('');
   let busy = $state(false);
   let error = $state('');
+
+  /** "3:12 PM", "yesterday 9:40 PM" or "Mon 2 Dec, 9:40 PM". */
+  function seenAt(t: number): string {
+    const d = new Date(t);
+    const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((day(new Date()) - day(d)) / 86_400_000);
+    if (days === 0) return time;
+    if (days === 1) return `yesterday ${time}`;
+    return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${time}`;
+  }
 
   function go(v: View) {
     view = v;
@@ -126,7 +137,11 @@
     {#if link.stage !== 'ready'}
       <div class="offline" role="status">
         {#if link.stage === 'denied'}This phone is no longer allowed. <button class="linklike" onclick={unpair}>Pair again</button>
-        {:else}{link.why === 'Wren is offline' ? `Wren isn't running on ${link.host || 'the computer'}.` : 'Reconnecting to Wren…'} <button class="linklike" onclick={reconnectNow}>Try now</button>{/if}
+        {:else if computerAway()}
+          <b>{link.host || 'Your computer'} is asleep or Wren is closed.</b>
+          {#if link.lastSeen}<span class="seen">Last seen {seenAt(link.lastSeen)}.</span>{/if}
+          <button class="linklike" onclick={reconnectNow}>Try now</button>
+        {:else}Reconnecting to Wren… <button class="linklike" onclick={reconnectNow}>Try now</button>{/if}
       </div>
     {/if}
 

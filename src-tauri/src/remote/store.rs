@@ -28,6 +28,10 @@ pub struct Device {
     pub push_kinds: Vec<String>,
 }
 
+/// The relay on Wren's website (remote.wren.leangvakhim.com). It only lets in
+/// Wren copies with an access key its owner made; others can set their own relay.
+pub const DEFAULT_RELAY: &str = "https://remote.wren.leangvakhim.com";
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Saved {
     pub enabled: bool,
@@ -48,7 +52,7 @@ impl Saved {
     fn fresh() -> Self {
         Self {
             enabled: false,
-            relay: String::new(),
+            relay: DEFAULT_RELAY.into(),
             access_key: String::new(),
             room: b64(&random::<16>()),
             host_key: b64(&new_secret()),
@@ -65,7 +69,13 @@ pub fn path(app_data: &Path) -> PathBuf {
 
 pub fn load(app_data: &Path) -> Saved {
     match fs::read_to_string(path(app_data)).ok().and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
-        Some(s) if !s.room.is_empty() && !s.host_key.is_empty() && !s.vapid_key.is_empty() => s,
+        Some(mut s) if !s.room.is_empty() && !s.host_key.is_empty() && !s.vapid_key.is_empty() => {
+            // Saved before there was a default relay.
+            if s.relay.trim().is_empty() {
+                s.relay = DEFAULT_RELAY.into();
+            }
+            s
+        }
         _ => Saved::fresh(),
     }
 }

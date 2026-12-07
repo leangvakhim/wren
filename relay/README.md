@@ -14,6 +14,24 @@ Only Wren copies with an **access key** you made can connect. Phones need
 no key; they still can't do anything until you pair them in Wren and click
 **Allow** on the computer.
 
+## Wren's own relay
+
+Wren's maker runs this relay at **https://remote.wren.leangvakhim.com** (Wren's
+Phone window has that address by default). It's set up by
+`website/deploy/setup-relay.sh` and updated by `.github/workflows/relay.yml`;
+step by step: [website/deploy.md, Part 10](../website/deploy.md). Only Wren
+copies with its access key can connect. Anyone can run their own relay as
+below and change the address in Wren.
+
+`npm test` checks the routing rules; `node --no-warnings scripts/check.mjs src`
+checks that the code parses (the server runs it before loading new code).
+
+The phone page also has a sealed **preview** page (`public/preview.html`) for
+the visuals and designs the AI made. The relay sends it with its own policy:
+the page's scripts may run, but it can't connect anywhere, and the phone page
+shows it in a sandboxed frame without access to the phone's keys or storage.
+`npm run build:phone` copies Wren's design runtime into `public/design/` for it.
+
 ## Run it
 
 Needs Node 22.6 or newer.

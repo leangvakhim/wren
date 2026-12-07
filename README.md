@@ -352,9 +352,12 @@ Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inb
   window). Only **Feedback** sends something, and only what its form shows: the
   message, the files you add, an optional email and (unless unticked) the Wren,
   system and CLI versions.
-- The phone link (off by default) goes through a relay **you** run. Messages
-  are end-to-end encrypted between Wren and your phone; the relay only passes
-  them along. Push notifications are encrypted for your phone's browser too.
+- The phone link (off by default) goes through a relay: Wren's own at
+  remote.wren.leangvakhim.com (only Wren copies with its access key), or one you
+  run. Messages are end-to-end encrypted between Wren and your phone; the relay
+  only passes them along and stores nothing. Push notifications are encrypted
+  for your phone's browser too. On the phone, the pane's project folder can be
+  read (Changes, Files, Previews), never written, without hidden or key files.
 - Claude Code panes run with telemetry, error reporting and surveys turned off
   (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and related settings).
 - Codex runs with `analytics.enabled=false` and `feedback.enabled=false`.

@@ -33,7 +33,35 @@ export const link = $state<{
   offer: PairInfo | null;
   /** Wren answered at least once on this connection. */
   everReady: boolean;
-}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false });
+  /** When Wren on the computer was last heard from (ms; 0 = never), kept on this phone. */
+  lastSeen: number;
+}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false, lastSeen: readLastSeen() });
+
+const LAST_SEEN = 'wren.lastSeen';
+function readLastSeen(): number {
+  try {
+    return Number(localStorage.getItem(LAST_SEEN)) || 0;
+  } catch {
+    return 0;
+  }
+}
+let lastSaved = 0;
+function seen() {
+  const now = Date.now();
+  link.lastSeen = now;
+  if (now - lastSaved > 15_000) {
+    lastSaved = now;
+    try {
+      localStorage.setItem(LAST_SEEN, String(now));
+    } catch {}
+  }
+}
+
+/** The relay says Wren isn't connected (computer asleep, Wren closed, or no network there). */
+export const computerAway = () => link.why === 'Wren is offline' || link.why === 'Wren went offline';
+
+/** Parts of large answers, by request id. */
+const partial = new Map<number, string[]>();
 
 let pairing: Pairing | null = null;
 let current: ReturnType<typeof connect> | null = null;
@@ -139,6 +167,7 @@ async function loop(secret?: string) {
       w.reject(new Error('The connection to Wren dropped. Try again.'));
     }
     waiting.clear();
+    partial.clear();
     if (denied) {
       // Refused, removed on the computer, or an old QR code: start over.
       running = false;
@@ -171,6 +200,7 @@ export function reconnectNow() {
 
 async function onMessage(raw: Record<string, unknown>) {
   const m = raw as unknown as FromWren;
+  seen();
   switch (m.t) {
     case 'ready':
       link.host = m.host;
@@ -203,9 +233,25 @@ async function onMessage(raw: Record<string, unknown>) {
     case 'res': {
       const w = waiting.get(m.id);
       if (!w) break;
+      let data = m.data;
+      if (m.ok && m.parts !== undefined && m.part !== undefined) {
+        const got = partial.get(m.id) ?? [];
+        got[m.part] = m.chunk ?? '';
+        partial.set(m.id, got);
+        if (got.filter((x) => x !== undefined).length < m.parts) break;
+        partial.delete(m.id);
+        try {
+          data = JSON.parse(got.join(''));
+        } catch {
+          waiting.delete(m.id);
+          clearTimeout(w.timer);
+          w.reject(new Error('The answer from Wren arrived damaged. Try again.'));
+          break;
+        }
+      }
       waiting.delete(m.id);
       clearTimeout(w.timer);
-      if (m.ok) w.resolve(m.data);
+      if (m.ok) w.resolve(data);
       else w.reject(new Error(m.error ?? 'Wren could not do that.'));
       break;
     }

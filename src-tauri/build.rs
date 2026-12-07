@@ -87,6 +87,12 @@ const COMMANDS: &[&str] = &[
     "remote_push",
     "feedback_info",
     "send_feedback",
+    "project_list",
+    "project_read",
+    "project_changes",
+    "project_diff",
+    "project_previews",
+    "project_preview",
 ];
 
 fn main() {
