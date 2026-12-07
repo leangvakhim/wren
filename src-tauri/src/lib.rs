@@ -545,6 +545,21 @@ fn reveal_data_folder(app: tauri::AppHandle) -> Result<(), String> {
     browser::reveal(&dir)
 }
 
+/// The pane's project folder for "Show folder in Finder": an existing folder, never a file.
+fn folder_to_reveal(path: &str) -> Result<std::path::PathBuf, String> {
+    let p = std::path::Path::new(path).canonicalize().map_err(|_| "That folder doesn't exist any more.".to_string())?;
+    if !p.is_dir() {
+        return Err("That isn't a folder.".into());
+    }
+    Ok(p)
+}
+
+/// Show a pane's project folder in Finder / Explorer (the pane's ⋯ menu). Only folders: nothing is opened or run.
+#[tauri::command]
+fn reveal_folder(path: String) -> Result<(), String> {
+    browser::reveal(&folder_to_reveal(&path)?)
+}
+
 // ---------------- accounts ----------------
 
 #[tauri::command]
@@ -985,6 +1000,7 @@ pub fn run() {
             remove_own_icon,
             data_folder,
             reveal_data_folder,
+            reveal_folder,
             list_accounts,
             add_account,
             rename_account,
@@ -1040,6 +1056,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reveal_folder_takes_only_folders() {
+        let dir = std::env::temp_dir().join(format!("wren-reveal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(super::folder_to_reveal(dir.to_str().unwrap()).unwrap(), dir.canonicalize().unwrap());
+        assert!(super::folder_to_reveal(file.to_str().unwrap()).is_err());
+        assert!(super::folder_to_reveal(dir.join("missing").to_str().unwrap()).is_err());
+        assert!(super::folder_to_reveal("").is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// build.rs's command allowlist, the capability and `generate_handler!`
     /// must list the same commands (else a command silently stops working,
     /// or the browser panel's isolation has a hole).

@@ -1,6 +1,6 @@
 [package]
 name = "wren"
-version = "0.3.3"
+version = "0.3.4"
 description = "Wren: a lightweight desktop GUI for AI coding CLIs"
 authors = []
 edition = "2024"

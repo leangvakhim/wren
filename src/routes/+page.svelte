@@ -2,6 +2,8 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount, tick } from 'svelte';
   import Logo from '$lib/Logo.svelte';
+  import AiGlyph from '$lib/AiGlyph.svelte';
+  import Popover from '$lib/Popover.svelte';
   import Pane from '$lib/Pane.svelte';
   import AccountsDialog from '$lib/AccountsDialog.svelte';
   import PrivacyDialog from '$lib/PrivacyDialog.svelte';
@@ -158,7 +160,17 @@
   const MOD = MAC ? '⌘' : 'Ctrl+';
 
   /** ⌘P pauses / resumes the active pane, ⌘⇧P all panes (Ctrl on Windows / Linux). */
-  function onWindowKey(e: KeyboardEvent) {
+  async function onWindowKey(e: KeyboardEvent) {
+    // ⌘K / Ctrl+K: search the conversations (shows the sidebar first).
+    if (e.code === 'KeyK' && !e.altKey && !e.shiftKey && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) {
+      e.preventDefault();
+      if (!sidebar) {
+        sidebar = true;
+        await tick();
+      }
+      document.querySelector<HTMLInputElement>('#side-q')?.focus();
+      return;
+    }
     if (e.code !== 'KeyP' || e.altKey || !(MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
     e.preventDefault();
     if (e.shiftKey) pauseAll();
@@ -260,6 +272,14 @@
     if (updater.popup && updater.available && updDlg && !updDlg.open) updDlg.showModal();
   });
 
+  // ---- the ⚙ menu (Settings, Privacy, theme) ----
+  let gearOpen = $state(false);
+  let gearBtn = $state<HTMLElement>();
+  const needSignIn = $derived(accounts.list.filter((a) => a.status === 'pending' || a.status === 'signed_out').length);
+  const accountsTip = $derived(
+    `Accounts · ${accounts.list.length} account${accounts.list.length === 1 ? '' : 's'}${needSignIn ? ` · ${needSignIn} not signed in` : ''}`,
+  );
+
   const THEMES: { value: Theme; label: string }[] = [
     { value: 'light', label: 'Light' },
     { value: 'dark', label: 'Dark' },
@@ -302,10 +322,8 @@
       {/each}
     </div>
 
-    <span class="spacer"></span>
-
     {#if layout > 1 && busySlots.length}
-      <button class="ghost pauseall" class:on={allPaused} onclick={pauseAll} aria-pressed={allPaused} title={allPaused ? `Resume every paused pane (${MOD}⇧P)` : `Pause every working pane (${MOD}⇧P)`}>
+      <button class="pauseall" class:on={allPaused} onclick={pauseAll} aria-pressed={allPaused} title={allPaused ? `Resume every paused pane (${MOD}⇧P)` : `Pause every working pane (${MOD}⇧P)`}>
         {#if allPaused}
           <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
           Resume all
@@ -316,48 +334,66 @@
       </button>
     {/if}
 
+    <span class="spacer"></span>
+
     {#if updater.available}
       <button class="update" onclick={() => updDlg?.showModal()} title={`Wren ${updater.available.version} is available (you have ${updater.current})`}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
-        {updating ? (updater.phase === 'installing' ? 'Installing…' : `Updating${updater.percent != null ? ` ${updater.percent}%` : '…'}`) : 'Update available'}
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14" /></svg>
+        <span class="upd-l">{updating ? (updater.phase === 'installing' ? 'Installing…' : `Updating${updater.percent != null ? ` ${updater.percent}%` : '…'}`) : 'Update'}</span>
       </button>
+      <span class="tsep" aria-hidden="true"></span>
     {/if}
 
-    <button class="ghost" onclick={openFeedback} title="Tell the maker of Wren what works, what doesn't, and what you'd like next">
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" /></svg>
-      Feedback
+    <button class="ib" onclick={openFeedback} aria-label="Feedback" title="Feedback: tell the maker of Wren what works, what doesn't, and what you'd like next">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
     </button>
-
-    <button class="ghost" onclick={() => (showUsage = true)}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
-      Usage
+    <button class="ib" onclick={() => (showUsage = true)} aria-label="Usage" title="Usage and plan limits">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18" /><path d="M8 17v-5M13 17V8M18 17v-9" /></svg>
     </button>
-
-    <button class="ghost" onclick={() => (showPrivacy = true)}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" /></svg>
-      Privacy
+    <button
+      class="ib"
+      onclick={() => (showPhone = true)}
+      aria-label={remote.phones ? `Phone, ${remote.phones} connected` : 'Phone'}
+      title={remote.phones ? `Phone · ${remote.phones} connected` : 'Phone: use Wren from your phone'}
+    >
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
+      {#if remote.phones}<span class="live" aria-hidden="true"></span>{/if}
     </button>
-
-    <button class="ghost" onclick={() => (showPhone = true)} title={remote.phones ? `${remote.phones} phone${remote.phones > 1 ? 's' : ''} connected` : 'Use Wren from your phone'}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2.5" /><path d="M11 18h2" /></svg>
-      Phone
-      {#if remote.phones}<span class="live" aria-label={`${remote.phones} connected`}></span>{/if}
+    <button class="acct" onclick={() => (showAccounts = true)} title={accountsTip} aria-label="Accounts">
+      <span class="stack" aria-hidden="true">
+        <AiGlyph provider="claude" size={18} round />
+        <AiGlyph provider="codex" size={18} round />
+        <AiGlyph provider="antigravity" size={18} round />
+      </span>
+      <span class="acct-l">Accounts</span>
+      {#if needSignIn}<span class="attn" aria-hidden="true"></span>{/if}
     </button>
-
-    <button class="ghost" onclick={() => (showAccounts = true)}>
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
-      Accounts
+    <button class="ib" bind:this={gearBtn} onclick={() => (gearOpen = !gearOpen)} aria-label="Settings, privacy and theme" aria-haspopup="menu" aria-expanded={gearOpen} title="Settings, privacy and theme">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
     </button>
-
-    <button class="ghost iconbtn" onclick={() => (showSettings = true)} aria-label="Settings" title="Settings">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
-    </button>
-
-    <div class="seg" role="group" aria-label="Appearance">
-      {#each THEMES as t}
-        <button class:on={theme === t.value} aria-pressed={theme === t.value} onclick={() => (theme = t.value)}>{t.label}</button>
-      {/each}
-    </div>
+    <Popover bind:open={gearOpen} anchor={gearBtn} width={260} label="Settings, privacy and theme">
+      <button class="pm-item" role="menuitem" onclick={() => { gearOpen = false; showSettings = true; }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6" /></svg>
+        <span class="pm-t"><span>Settings…</span></span>
+      </button>
+      <button class="pm-item" role="menuitem" onclick={() => { gearOpen = false; showPrivacy = true; }}>
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z" /></svg>
+        <span class="pm-t"><span>Privacy…</span></span>
+      </button>
+      <div class="pm-hr"></div>
+      <div class="pm-sec">Theme</div>
+      <div class="themes">
+        <div class="seg" role="group" aria-label="Appearance">
+          {#each THEMES as t}
+            <button class:on={theme === t.value} aria-pressed={theme === t.value} onclick={() => (theme = t.value)}>{t.label}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="pm-hr"></div>
+      <p class="pm-foot">
+        Wren {updater.current}{#if updater.available} · <button class="linkish" onclick={() => { gearOpen = false; updDlg?.showModal(); }}>{updater.available.version} is available</button>{/if}
+      </p>
+    </Popover>
   </header>
 
   <div class="body">
@@ -369,6 +405,7 @@
       openConvIds={visible.map((s) => paneConv[s])}
       onopen={(id) => panes[activeSlot]?.openConversation(id)}
       onnew={() => panes[activeSlot]?.startNew()}
+      onnewin={(cwd) => panes[activeSlot]?.startNewIn(cwd)}
     />
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
@@ -475,14 +512,17 @@
 <style>
   .app { height: 100vh; display: flex; flex-direction: column; }
   .top {
+    flex: none;
+    height: 48px;
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 10px 14px;
+    gap: 6px;
+    padding: 0 10px;
     border-bottom: 1px solid var(--border);
+    min-width: 0;
   }
-  .brand { display: flex; align-items: center; gap: 8px; }
-  .word { font-weight: 650; font-size: 20px; letter-spacing: -0.03em; }
+  .brand { display: flex; align-items: center; gap: 7px; margin: 0 6px 0 2px; }
+  .word { font-weight: 650; font-size: 17px; letter-spacing: -0.02em; }
   .spacer { flex: 1; }
   .seg {
     display: flex;
@@ -496,8 +536,8 @@
     border: 0;
     background: transparent;
     color: var(--muted);
-    padding: 5px 10px;
-    min-height: 30px;
+    padding: 3px 8px;
+    min-height: 26px;
     border-radius: 7px;
     font: inherit;
     font-size: 13px;
@@ -530,15 +570,35 @@
   .resizer.shut::after { background: var(--muted); }
   .resizer.shut { cursor: e-resize; }
   :global(html.resizing), :global(html.resizing *) { cursor: col-resize !important; user-select: none !important; }
-  .iconbtn { padding: 4px 7px; }
-  .pauseall { display: inline-flex; align-items: center; gap: 6px; }
-  .pauseall.on { color: var(--accent); border-color: var(--accent); }
-  .live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; margin-left: 2px; }
-  .update {
-    display: inline-flex; align-items: center; gap: 6px;
-    border: 0; background: var(--accent-fill); color: #17181c;
-    border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  .pauseall {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; margin-left: 4px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer;
   }
+  .pauseall:hover { background: var(--surface-2); }
+  .pauseall.on { color: var(--accent); border-color: transparent; background: var(--accent-soft); }
+  .live { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--bg); }
+  .update {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; flex: none;
+    border: 0; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+    font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  .update:hover { background: color-mix(in srgb, var(--accent-fill) 28%, var(--surface)); }
+  .tsep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; flex: none; }
+  .acct {
+    position: relative; display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px 0 6px; flex: none;
+    border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .acct:hover { background: var(--surface-2); }
+  .stack { display: inline-flex; }
+  .stack :global(.glyph) { box-shadow: 0 0 0 2px var(--bg); }
+  .stack :global(.glyph + .glyph) { margin-left: -5px; }
+  .attn { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--status-warning); box-shadow: 0 0 0 2px var(--bg); }
+  .themes { padding: 2px 8px 6px; }
+  .themes .seg { width: 100%; }
+  .themes .seg button { flex: 1; }
+  .linkish { border: 0; background: transparent; padding: 0 2px; color: var(--accent); font: inherit; font-weight: 550; cursor: pointer; }
+  @media (max-width: 980px) { .acct-l, .upd-l { display: none; } }
+  @media (max-width: 640px) { .word, .tsep { display: none; } }
   .upd {
     width: min(480px, calc(100vw - 40px));
     border: 1px solid var(--border); border-radius: 14px;
@@ -574,5 +634,9 @@
   .grid[data-layout='4'] { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); }
   @media (max-width: 900px) {
     .grid[data-layout='3'] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  /* A narrow window: the panes stack instead of squeezing side by side. */
+  @media (max-width: 760px) {
+    .grid[data-layout] { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); }
   }
 </style>

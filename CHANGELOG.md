@@ -23,6 +23,44 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.4
+
+**A calmer Wren, even with 3 or 4 panes.** The top of each pane, the message
+box, the top bar and the sidebar are redesigned so nothing gets crowded.
+
+### New
+- **Skills menu**: Study, Deep research, Design and Visualize have their own
+  Skills button next to the paperclip, with search and groups (Learn,
+  Research, Build), ready for more skills. The active skill shows as one chip
+  with ×.
+- **Type `/` for skills**: `/design`, `/study`, `/research` or `/visualize`
+  at the start of the message box picks the skill (↑↓ and Enter).
+- **⋯ menu on each pane**: rename the conversation, refresh plan limits, show
+  the project folder in Finder / Explorer, copy the conversation as Markdown.
+- **Search your chats** in the sidebar (⌘K / Ctrl+K), and a + on each folder
+  starts a new chat there.
+
+### Improved
+- **Pane header**: one chip holds the AI, the account and the GitHub account;
+  the permission is a small badge (Auto in amber, Full access in red); then
+  Browser, New, ⋯ and ×. As a pane gets narrower it shrinks step by step and
+  never wraps.
+- **Browser menu**: the browser panel and "let the AI use a browser" are
+  together under the globe.
+- **Message box**: the paperclip only attaches files; while the AI works,
+  Send turns into Stop with Pause next to it.
+- **Empty pane**: a short question, three ideas to start from and quick links
+  to the skills.
+- **Top bar**: icon buttons; Accounts shows your AIs; Settings, Privacy and
+  the theme are in the ⚙ menu.
+- **Sidebar**: one line per chat with a dot in the AI's colour, and P1–P4 on
+  chats that are open in a pane.
+- In a narrow window the panes stack instead of squeezing side by side.
+
+### Fixed
+- A conversation renamed in the sidebar kept its old title the next time the
+  pane saved it.
+
 ## 0.3.3
 
 **Every window, cleaner.** Settings, Usage, Privacy, Phone and Feedback get the

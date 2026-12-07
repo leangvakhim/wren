@@ -32,9 +32,7 @@
   /** What "Default" means right now (Claude reports it exactly; Codex usually). */
   const defaultInfo = $derived(list?.find((m) => m.is_default));
   const efforts = $derived(current ? current.efforts : model ? [] : (defaultInfo?.efforts ?? list?.[0]?.efforts ?? []));
-  const label = $derived(
-    `${model ? (current?.label ?? model) : defaultInfo ? `${defaultInfo.label} (default)` : 'Default model'}${effort ? ' · ' + effortLabel(effort) : ''}`,
-  );
+  const name = $derived(model ? (current?.label ?? model) : (defaultInfo?.label ?? 'Default model'));
   const defaultNote = $derived(
     defaultInfo ? `${provider === 'claude' ? 'currently' : 'usually'} ${defaultInfo.label}` : "the CLI's own choice",
   );
@@ -75,13 +73,12 @@
     {disabled}
     aria-haspopup="true"
     aria-expanded={open}
-    title="Model and effort"
+    title={`Model: ${model ? name : `default (${name})`}${effort ? ` · effort ${effortLabel(effort)}` : ''}. Click to change.`}
     onclick={() => (open = !open)}
     onkeydown={(e) => e.key === 'Escape' && (open = false)}
   >
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.8L19 9.7l-4 3.6 1.2 5.2L12 15.8 7.8 18.5 9 13.3 5 9.7l5.1-1.9z" /></svg>
-    <span>{label}</span>
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+    <span class="nm">{name}</span>{#if effort}<span class="eff">· {effortLabel(effort)}</span>{/if}
+    <svg class="cv" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
   </button>
 
   {#if open}
@@ -128,29 +125,36 @@
 </div>
 
 <style>
-  .picker { position: relative; min-width: 0; }
+  .picker { position: relative; min-width: 0; flex: 0 1 auto; }
   .chip {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    max-width: 240px;
-    min-height: 30px;
-    padding: 3px 10px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface-2);
+    gap: 5px;
+    max-width: 100%;
+    height: 30px;
+    padding: 0 8px 0 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
     color: var(--text);
-    font-size: 12.5px;
+    font: inherit;
+    font-size: 13px;
     cursor: pointer;
+    transition: background 0.15s;
   }
   .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip:hover:not(:disabled) { border-color: var(--accent); }
+  .chip .eff { color: var(--muted); flex: none; }
+  .chip .cv { color: var(--muted); flex: none; }
+  .chip:hover:not(:disabled), .chip[aria-expanded='true'] { background: var(--surface-2); }
+  .chip:disabled { opacity: 0.55; cursor: default; }
+  :global(.pane[data-w='xs']) .eff, :global(.pane.busy[data-w='s']) .eff { display: none; }
   .pop {
     position: absolute;
     bottom: calc(100% + 8px);
-    left: 0;
+    right: 0;
     z-index: 20;
     width: 320px;
+    max-width: calc(100vw - 24px);
     max-height: 460px;
     overflow-y: auto;
     background: var(--surface);

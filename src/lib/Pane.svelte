@@ -6,12 +6,15 @@
   import Logo from './Logo.svelte';
   import PeckingWren from './PeckingWren.svelte';
   import ModelPicker from './ModelPicker.svelte';
-  import ModeMenu from './ModeMenu.svelte';
+  import SkillsMenu from './SkillsMenu.svelte';
+  import SkillIcon from './SkillIcon.svelte';
+  import PaneHeader from './PaneHeader.svelte';
+  import { SKILLS, matchSkills, slashQuery } from './skills';
   import QuestionCard from './QuestionCard.svelte';
   import BrowserPanel from './BrowserPanel.svelte';
   import { applyLimitEvent, dismissedWarnings, levelOf, planLimits, refreshLimits, resetText, usedNow } from './planLimits.svelte';
   import { estimateCost } from './pricing';
-  import { getConversation, saveConversation } from './history.svelte';
+  import { getConversation, history, renameConversation, saveConversation } from './history.svelte';
   import { modelLists, modelName, modelsKey } from './models.svelte';
   import { settings } from './settings.svelte';
   import { firstLine, notify, type NotifyKind } from './notify.svelte';
@@ -23,7 +26,7 @@
   import { paneChanged, pushToPhones, registerPane, remote, unregisterPane, type PaneRemote } from './remote.svelte';
   import type { PhonePaneMeta } from './remoteTypes';
   import { BIRD_WORDS, cardLabel, fmtDuration, groupTurns, stepLabel, type Item as ChatItem } from './chatView';
-  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type Attachment, type SentFile, type Conversation, type Msg, type PaneConfig, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
+  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type Mode, type Permission, type Attachment, type SentFile, type Conversation, type Msg, type PaneConfig, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
 
   let {
     paneId,
@@ -46,8 +49,8 @@
     active: boolean;
     defaultFolder: string;
     onactivate: () => void;
-    /** Opens the Accounts window (on this AI's tab). */
-    onopenaccounts: (provider?: Provider) => void;
+    /** Opens the Accounts window (on this AI's tab, or GitHub). */
+    onopenaccounts: (tab?: Provider | 'github') => void;
     /** Tells the window which saved conversation this pane shows. */
     onconv?: (id: string | null) => void;
     /** Show the × button (hidden when this is the only pane). */
@@ -178,7 +181,7 @@
   let clock = $state(Date.now());
   let clockTimer: ReturnType<typeof setInterval> | undefined;
   let convCreated = 0;
-  let convTitle = '';
+  let convTitle = $state('');
   let sessionId: string | null = null;
   let listEl: HTMLDivElement | undefined = $state();
   let opened = $state(false);
@@ -929,6 +932,79 @@
   const providerLabel = $derived(PROVIDERS[config.provider].label);
   const missing = $derived(installed[config.provider] === null);
   const folderName = $derived(config.cwd ? config.cwd.split(/[\\/]/).filter(Boolean).pop() : '');
+
+  // ---- the pane's width class: the header and message box shrink step by step ----
+  let wcls = $state<'l' | 'm' | 's' | 'xs'>('l');
+  /** A short pane (e.g. 4 panes): the empty pane drops its suggestions. */
+  let short = $state(false);
+  $effect(() => {
+    const el = paneEl;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      const x = e.contentRect.width;
+      wcls = x >= 620 ? 'l' : x >= 440 ? 'm' : x >= 360 ? 's' : 'xs';
+      short = e.contentRect.height < 560;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  // A title changed in the sidebar is the one saved from now on.
+  $effect(() => {
+    const t = convId ? history.list.find((c) => c.id === convId)?.title : undefined;
+    if (t && t !== untrack(() => convTitle)) convTitle = t;
+  });
+  const headerTitle = $derived(convId ? convTitle : '');
+
+  async function renameChat(t: string) {
+    if (!convId) return;
+    convTitle = t;
+    try {
+      await renameConversation(convId, t);
+    } catch (e) {
+      push({ role: 'error', text: String(e) });
+    }
+  }
+
+  async function revealFolder() {
+    try {
+      await invoke('reveal_folder', { path: config.cwd });
+    } catch (e) {
+      push({ role: 'error', text: String(e) });
+    }
+  }
+
+  async function copyChat() {
+    const parts = messages
+      .filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text.trim())
+      .map((m) => `**${m.role === 'user' ? 'You' : providerLabel}:**\n\n${m.text.trim()}`);
+    const ok = await copyText(`# ${headerTitle || 'Conversation'}\n\n${parts.join('\n\n---\n\n')}\n`);
+    push({ role: 'info', text: ok ? 'Copied the conversation as Markdown.' : "Couldn't copy the conversation." });
+  }
+
+  // ---- the empty pane ----
+  const currentSkill = $derived(SKILLS.find((sk) => sk.id === config.mode));
+  const PERM_LINE: Record<Permission, string> = {
+    manual: 'Manual: it asks before it runs commands or changes files.',
+    auto: 'Auto: safe actions run by themselves, risky ones are blocked.',
+    plan: 'Plan: it reads and proposes a plan. Nothing changes.',
+    full: 'Full access: it edits files and runs commands without asking.',
+  };
+  const STARTERS: Record<string, string[]> = {
+    '': ['Explain how this project is organised', 'Find the slowest part of this code and suggest a fix', 'Write tests for the most important function'],
+    study: ['Teach me how this project works, step by step', 'Explain recursion with a small example, then quiz me', 'Help me understand Git branches'],
+    research: ['Compare the main ways to deploy a web app, with sources', 'What are the current best practices for passkeys?', 'Summarise recent research on remote work and productivity'],
+    design: ['A pricing page with monthly and yearly plans', 'A settings window with tabs, in light and dark', 'A dashboard for daily sales'],
+    visualize: ['Show how a hash map stores and finds keys', 'Animate how binary search narrows the range', 'Show how HTTPS sets up a secure connection'],
+  };
+  const starters = $derived(STARTERS[config.mode ?? ''] ?? STARTERS['']);
+  function useStarter(t: string) {
+    input = t;
+    tick().then(() => {
+      inputEl?.focus();
+      inputEl?.setSelectionRange(t.length, t.length);
+    });
+  }
   const permHint = $derived(PERMISSIONS.find((p) => p.value === config.permission)?.hint ?? '');
   const account = $derived(findAccount(config.accountId));
   const accountOk = $derived(isUsable(account));
@@ -1616,6 +1692,15 @@
     newConversation();
   }
 
+  /** A fresh conversation in another project folder (the sidebar's "+" on a folder). */
+  export async function startNewIn(cwd: string) {
+    if (cwd === config.cwd) return newConversation();
+    if (busy) await stop();
+    config.cwd = cwd;
+    if (opened) await applyConfig(`Folder set to ${cwd}`);
+    else resetView();
+  }
+
   function changeAccount() {
     continueWith('switch');
   }
@@ -1745,7 +1830,46 @@
     }
   }
 
+  // ---- "/" at the start of the message box: the skills, typed ----
+  let slashIdx = $state(0);
+  /** Esc closed the list: hidden until the text changes. */
+  let slashOff = $state(false);
+  const slashList = $derived.by(() => {
+    if (slashOff || busy || missing) return [];
+    const q = slashQuery(input);
+    return q === null ? [] : matchSkills(q);
+  });
+
+  /** A skill from the "/" list or the empty pane's links (the Skills menu sets config.mode itself). */
+  function useSkill(id: Mode) {
+    if (slashQuery(input) !== null) input = '';
+    if (config.mode !== id) {
+      config.mode = id;
+      changeMode();
+    }
+    inputEl?.focus();
+  }
+
   function onKey(e: KeyboardEvent) {
+    if (slashList.length) {
+      const n = slashList.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        slashIdx = (slashIdx + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey && !e.isComposing) || e.key === 'Tab') {
+        e.preventDefault();
+        useSkill(slashList[Math.min(slashIdx, n - 1)].id);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        slashOff = true;
+        return;
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       send();
@@ -1976,96 +2100,32 @@
   });
 </script>
 
-<section class="pane" bind:this={paneEl} class:active onpointerdown={onactivate} aria-label={`Conversation ${index + 1}`}>
-  <header class="bar">
-    <label class="sr" for={`${paneId}-provider`}>AI</label>
-    <select
-      id={`${paneId}-provider`}
-      bind:value={config.provider}
-      disabled={busy}
-      onchange={changeProvider}
-    >
-      {#each Object.entries(PROVIDERS) as [value, p]}
-        <option {value}>{p.label}{installed[value as Provider] === null ? ' (not installed)' : ''}</option>
-      {/each}
-    </select>
-
-    <label class="sr" for={`${paneId}-account`}>Account</label>
-    <select id={`${paneId}-account`} class="account" bind:value={config.accountId} disabled={busy} onchange={changeAccount} title="Which account this conversation uses">
-      {#each accountsFor(config.provider) as a (a.id)}
-        <option value={a.id}>{accountLabel(a)}</option>
-      {:else}
-        <option value="">No account yet</option>
-      {/each}
-    </select>
-
-    {#if github.list.length || config.githubAccountId}
-      <label class="sr" for={`${paneId}-github`}>GitHub account</label>
-      <select
-        id={`${paneId}-github`}
-        class="github"
-        bind:value={config.githubAccountId}
-        disabled={busy}
-        onchange={changeGithub}
-        title="GitHub account that gh and git push / pull use in this pane. None = your computer's normal setup."
-      >
-        <option value="">GitHub: None</option>
-        {#each github.list as g (g.id)}
-          <option value={g.id}>GitHub: {githubLabel(g)}</option>
-        {/each}
-      </select>
-    {/if}
-
-    <label class="sr" for={`${paneId}-perm`}>Permission</label>
-    <select
-      id={`${paneId}-perm`}
-      bind:value={config.permission}
-      title={busy ? `${permHint} You can change it while it works.` : permHint}
-      class:danger={config.permission === 'full'}
-      onchange={changePermission}
-    >
-      {#each PERMISSIONS as p}
-        <option value={p.value}>{p.label}</option>
-      {/each}
-    </select>
-
-    <span class="spacer"></span>
-    {#if reportedModel}<span class="model" title={`Model reported by the CLI: ${reportedModel}`}>{modelName(modelList, reportedModel)}</span>{/if}
-    {#if busy}
-      <button
-        class="ghost pausebtn"
-        class:on={paused}
-        onclick={togglePause}
-        aria-pressed={paused}
-        title={paused ? `Resume the task (${MOD}P)` : `Pause the task: ${providerLabel} and its commands freeze where they are (${MOD}P; ${MOD}⇧P for all panes)`}
-      >
-        {#if paused}
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
-          <span>Resume</span>
-        {:else}
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1" /><rect x="14" y="4.5" width="4" height="15" rx="1" /></svg>
-          <span>Pause</span>
-        {/if}
-      </button>
-      <button class="ghost" onclick={stop} title="Stop the current task">Stop</button>
-    {/if}
-    <button
-      class="ghost browserbtn"
-      class:on={browserOpen}
-      onclick={() => (browserOpen = !browserOpen)}
-      aria-pressed={browserOpen}
-      title={browserOpen ? 'Close the browser panel' : 'Open a browser next to this chat'}
-    >
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" /></svg>
-      <span>Browser</span>
-    </button>
-    <button class="ghost" onclick={newConversation} title="New conversation (or type \new)">New</button>
-    {#if closable}
-      <button class="ghost close" onclick={requestClose} aria-label={`Close conversation ${index + 1}`} title="Close this pane">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-      </button>
-    {/if}
-  </header>
+<section class="pane" bind:this={paneEl} class:active class:busy class:short data-w={wcls} onpointerdown={onactivate} aria-label={`Conversation ${index + 1}`}>
+  <PaneHeader
+    bind:config
+    {installed}
+    w={wcls}
+    {busy}
+    {paused}
+    title={headerTitle}
+    canRename={!!convId}
+    hasChat={messages.some((m) => m.role === 'user' || m.role === 'assistant')}
+    {browserOpen}
+    {closable}
+    onprovider={changeProvider}
+    onaccount={changeAccount}
+    ongithub={changeGithub}
+    onpermission={changePermission}
+    onbrowser={() => (browserOpen = !browserOpen)}
+    onaibrowser={changeAiBrowser}
+    onnew={newConversation}
+    onclose={requestClose}
+    onrename={renameChat}
+    onrefreshlimits={() => refreshLimits(config.accountId, config.provider)}
+    onreveal={revealFolder}
+    oncopychat={copyChat}
+    {onopenaccounts}
+  />
 
   {#if confirmClose}
     <div class="banner limit" role="alertdialog" aria-label="Close this pane?">
@@ -2142,10 +2202,34 @@
   <div class="messages" bind:this={listEl} onclick={blockLinks} onscroll={onListScroll} onwheel={userScrolls} ontouchmove={userScrolls} onkeydown={userScrolls}>
     {#if messages.length === 0}
       <div class="empty">
-        <Logo size={56} color="var(--muted)" hole="var(--surface)" />
-        <p>{config.cwd ? `Ask ${providerLabel} anything about ${folderName}.` : 'Choose a project folder to start.'}</p>
-        <p class="hint">Change the folder with the chip in the message box.</p>
-        <p class="hint">Enter to send · Shift+Enter for a new line · <code>\new</code> starts over</p>
+        <Logo size={40} color="var(--accent-fill)" hole="var(--surface)" />
+        {#if !config.cwd}
+          <h2>Choose a project folder to start</h2>
+          <p>{providerLabel} works inside the folder you choose.</p>
+          <button class="ghost" onclick={pickFolder}>Choose folder…</button>
+        {:else}
+          <h2>
+            {#if currentSkill}What should {providerLabel} <em>{currentSkill.id === 'study' ? 'teach you' : currentSkill.id === 'research' ? 'research' : currentSkill.id === 'design' ? 'design' : 'explain visually'}</em>?
+            {:else}What should {providerLabel} do in <em>{folderName}</em>?{/if}
+          </h2>
+          <p>{currentSkill ? currentSkill.desc + '.' : PERM_LINE[config.permission]}</p>
+          <div class="starters">
+            {#each starters as st (st)}
+              <button class="starter" onclick={() => useStarter(st)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>
+                <span>{st}</span>
+              </button>
+            {/each}
+          </div>
+          {#if !currentSkill}
+            <p class="tryskills">
+              Skills:
+              {#each SKILLS as sk (sk.id)}<button class="linkish" disabled={busy || missing} onclick={() => useSkill(sk.id)}>{sk.name}</button>{/each}
+              <span>or type <span class="kbd">/</span></span>
+            </p>
+          {/if}
+          <p class="keys">Enter to send · Shift+Enter for a new line · <code>\new</code> starts over</p>
+        {/if}
       </div>
     {/if}
     <div class="col">
@@ -2397,6 +2481,18 @@
   {/snippet}
 
   <footer class="composer">
+    {#if slashList.length}
+      <div class="slash" id={`${paneId}-slash`} data-overlay role="listbox" aria-label="Skills">
+        <div class="slash-h">Skills · ↑↓ to choose · Enter to use · Esc to close</div>
+        {#each slashList as sk, i (sk.id)}
+          <button class="pm-item" class:hl={i === slashIdx} role="option" aria-selected={i === slashIdx} onmousedown={(e) => e.preventDefault()} onclick={() => useSkill(sk.id)}>
+            <span class="pm-tile accent"><SkillIcon mode={sk.id} /></span>
+            <span class="pm-t"><span>{sk.name}</span><small>{sk.desc}</small></span>
+            <span class="pm-kbd">/{sk.id}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
     {#if queued}
       <div class="queued" role="status">
         <span class="qtag">Queued</span>
@@ -2439,17 +2535,23 @@
         rows="2"
         bind:value={input}
         onkeydown={onKey}
+        oninput={() => { slashOff = false; slashIdx = 0; }}
+        aria-controls={slashList.length ? `${paneId}-slash` : undefined}
         onpaste={onPaste}
         placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : config.mode === 'design' ? `What should ${providerLabel} design?` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">
-        <ModeMenu bind:mode={config.mode} bind:aiBrowser={config.aiBrowser} provider={config.provider} disabled={busy || missing} onchange={changeMode} onaddfiles={pickFiles} onbrowser={changeAiBrowser} />
-        <button class="chip" onclick={pickFolder} disabled={busy} title={config.cwd ? `Project folder: ${config.cwd}` : 'Choose a project folder'}>
-          <FolderIcon cwd={config.cwd} />
-          <span>{folderName || 'Choose folder'}</span>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        <button class="ib" onclick={pickFiles} disabled={missing} aria-label="Attach files" title="Attach files: images, PDFs, spreadsheets, zips, code… up to 100 MB each. You can also paste or drop them here.">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
         </button>
+        <SkillsMenu bind:mode={config.mode} provider={config.provider} disabled={busy || missing} onchange={changeMode} />
+        <button class="chip fold" onclick={pickFolder} disabled={busy} title={config.cwd ? `Project folder: ${config.cwd}` : 'Choose a project folder'}>
+          <FolderIcon cwd={config.cwd} />
+          <span class="fold-n">{folderName || 'Choose folder'}</span>
+          <svg class="cv" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
+        <span class="spacer"></span>
         <ModelPicker
           provider={config.provider}
           accountId={config.accountId}
@@ -2458,14 +2560,40 @@
           disabled={busy || missing}
           onchange={changeModel}
         />
-        <span class="spacer"></span>
-        <button class="send" onclick={send} disabled={(busy && !paused) || (!input.trim() && !attachments.length) || missing} aria-label={paused ? 'Queue message' : 'Send'} title={paused ? 'Queue: sent when the task finishes' : undefined}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
-        </button>
+        {#if busy}
+          <button
+            class="chip pausebtn"
+            class:on={paused}
+            onclick={togglePause}
+            aria-pressed={paused}
+            title={paused ? `Resume the task (${MOD}P)` : `Pause the task: ${providerLabel} and its commands freeze where they are (${MOD}P; ${MOD}⇧P for all panes)`}
+          >
+            {#if paused}
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" /></svg>
+              <span class="pz-l">Resume</span>
+            {:else}
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4.5" width="4" height="15" rx="1" /><rect x="14" y="4.5" width="4" height="15" rx="1" /></svg>
+              <span class="pz-l">Pause</span>
+            {/if}
+          </button>
+          {#if paused && (input.trim() || attachments.length)}
+            <button class="send" onclick={send} aria-label="Queue message" title="Queue: sent when the task finishes">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+            </button>
+          {/if}
+          <button class="send stop" onclick={stop} aria-label="Stop" title="Stop the current task">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+          </button>
+        {:else}
+          <button class="send" onclick={send} disabled={(!input.trim() && !attachments.length) || missing} aria-label="Send">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+          </button>
+        {/if}
       </div>
     </div>
   </footer>
   <div class="usage">
+    {#if reportedModel}<span class="rmodel" title={`Model reported by the CLI: ${reportedModel}`}>{modelName(modelList, reportedModel)}</span> ·{/if}
     {fmt(totals.input)} in · {fmt(totals.output)} out
     {#if totals.hasCost}· ≈ ${totals.cost < 0.01 && totals.cost > 0 ? totals.cost.toFixed(4) : totals.cost.toFixed(2)}
       <span class="muted">(API-price estimate{totals.unpriced ? '; some turns had no known price' : ''})</span>
@@ -2480,7 +2608,7 @@
           {@const pct = usedNow(w, now)}
           {@const lv = levelOf(pct)}
           <span class="lm">
-            {w.key === 'five_hour' ? '5h' : 'week'}
+            {w.key === 'five_hour' ? 'Session' : 'Week'}
             <span class={`mini ${lv}`} style={`--fill: var(--series-${config.provider})`}><span style={`width: ${Math.min(100, pct)}%`}></span></span>
             {Math.round(pct)}%{lv === 'critical' ? ' ⛔' : lv === 'warn' ? ' ⚠' : ''}
           </span>
@@ -2528,27 +2656,12 @@
     border-radius: 12px;
     overflow: hidden;
   }
+  .pane { transition: border-color 0.15s, box-shadow 0.15s; }
   .pane.active {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    border-color: color-mix(in srgb, var(--accent-fill) 60%, var(--border));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-fill) 35%, transparent);
   }
-  .bar {
-    display: flex;
-    flex-wrap: nowrap;
-    min-width: 0;
-    align-items: center;
-    gap: 6px;
-    padding: 8px;
-    border-bottom: 1px solid var(--border);
-    background: var(--surface-2);
-  }
-  .spacer { flex: 1; }
-  .bar select { min-width: 64px; flex: 0 1 auto; text-overflow: ellipsis; }
-  .bar button { flex-shrink: 0; }
-  .bar .close { padding: 4px 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
-  .bar .close:hover { color: var(--text); }
-  select.danger { color: var(--danger); border-color: var(--danger); }
-  .model { font-size: 12px; color: var(--muted); font-family: var(--mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spacer { flex: 1; min-width: 4px; }
   .banner { margin: 0; padding: 8px 12px; background: var(--warn-bg); color: var(--text); font-size: 13px; }
   /* The chat, and the browser panel next to it when open. */
   .body { flex: 1; min-height: 0; display: flex; }
@@ -2556,16 +2669,14 @@
   .bpane { flex: 0 0 50%; min-width: 240px; display: flex; min-height: 0; border-left: 1px solid var(--border); }
   .vsplit { flex: 0 0 6px; margin: 0 -3px; cursor: col-resize; z-index: 1; position: relative; }
   .vsplit:hover, .vsplit:focus-visible { background: color-mix(in oklab, var(--accent-fill) 40%, transparent); outline: none; }
-  .browserbtn { display: inline-flex; align-items: center; gap: 5px; }
-  .pausebtn { display: inline-flex; align-items: center; gap: 5px; }
-  .pausebtn.on { color: var(--accent); border-color: var(--accent); }
+  .pausebtn { color: var(--text); flex: none; }
+  .pausebtn.on { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
   .shead .verb.pausedverb { color: var(--accent); }
   .queued { max-width: 64rem; margin: 0 auto 6px; display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; border: 1px dashed var(--border); border-radius: 8px; font-size: 12px; color: var(--muted); }
   .queued .qtag { flex-shrink: 0; font-weight: 600; color: var(--accent); }
   .queued .qtext { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
   .queued .qhint { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .queued button { padding: 2px 8px; font-size: 12px; }
-  .browserbtn.on { color: var(--accent); border-color: var(--accent); }
   .visual { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px 8px 12px; background: var(--surface-2); font-size: 13px; }
   .visual svg { color: var(--accent); flex-shrink: 0; }
   .vtext { display: flex; flex-direction: column; min-width: 0; flex: 1; }
@@ -2685,14 +2796,29 @@
   .srow.card .sbody { padding-top: 2px; }
   .empty {
     margin: auto;
+    width: 100%;
+    max-width: 30rem;
+    padding: 24px 8px;
     text-align: center;
-    color: var(--muted);
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
   }
-  .empty p { margin: 0; }
+  .empty h2 { margin: 12px 0 6px; font-size: 20px; line-height: 1.25; letter-spacing: -0.01em; font-weight: 650; color: var(--text); }
+  .empty h2 em { font-style: normal; color: var(--accent); }
+  .empty p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .starters { width: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; text-align: left; }
+  .starter { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+  .starter + .starter { border-top: 1px solid var(--border); }
+  .starter:hover { background: var(--surface-2); }
+  .starter svg { color: var(--muted); flex: none; }
+  .starter span { flex: 1; min-width: 0; }
+  .empty .tryskills { margin: 14px 0 0; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 6px; font-size: 12.5px; }
+  .linkish { border: 0; background: transparent; padding: 2px 4px; border-radius: 5px; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; }
+  .linkish:hover:not(:disabled) { background: var(--accent-soft); }
+  .linkish:disabled { opacity: 0.5; cursor: default; }
+  .kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border); background: var(--surface-2); }
+  .empty .keys { margin: 12px 0 0; font-size: 11.5px; opacity: 0.85; }
   .hint { font-size: 12px; }
   .msg { max-width: 100%; overflow-wrap: anywhere; line-height: 1.5; }
   .user {
@@ -2723,7 +2849,12 @@
   .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
   .divider span { max-width: 80%; text-align: center; overflow-wrap: anywhere; }
   .notice { background: var(--warn-bg); color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 13px; }
-  .composer { padding: 8px 8px 4px; border-top: 1px solid var(--border); }
+  .composer { position: relative; padding: 4px 12px 0; }
+  .slash {
+    position: absolute; left: 12px; bottom: calc(100% - 2px); z-index: 20; width: min(380px, calc(100% - 24px)); padding: 6px;
+    border: 1px solid var(--border); border-radius: 12px; background: var(--surface); box-shadow: 0 18px 44px rgb(0 0 0 / 0.18), 0 2px 6px rgb(0 0 0 / 0.08);
+  }
+  .slash-h { padding: 4px 8px 6px; font-size: 11.5px; color: var(--muted); }
   .composer .inputbox { max-width: 64rem; margin: 0 auto; }
   .inputbox.dragover { border-color: var(--accent); background: color-mix(in oklab, var(--accent-fill) 8%, var(--bg)); }
   .atts { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 4px; }
@@ -2759,43 +2890,61 @@
   .inputbox {
     border: 1px solid var(--border);
     border-radius: 14px;
-    background: var(--bg);
-    padding: 8px 8px 6px 10px;
+    background: var(--surface);
+    padding: 8px 6px 6px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 2px;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+    transition: border-color 0.15s, box-shadow 0.15s;
   }
-  .inputbox:focus-within { border-color: var(--accent); }
+  .inputbox:focus-within { border-color: color-mix(in srgb, var(--accent-fill) 70%, var(--border)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-fill) 18%, transparent); }
+  .inputbox .atts { padding: 2px 4px 4px; }
   textarea {
     resize: none;
     font: inherit;
+    font-size: 14px;
+    line-height: 1.5;
     color: var(--text);
     background: transparent;
     border: 0;
     outline: none;
-    padding: 2px 0;
-    min-height: 40px;
+    padding: 2px 7px;
+    min-height: 44px;
   }
-  .tools { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  textarea::placeholder { color: var(--muted); opacity: 0.85; }
+  .tools { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    max-width: 70%;
-    min-height: 30px;
-    padding: 3px 10px;
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    background: var(--surface-2);
-    color: var(--text);
-    font-size: 12.5px;
+    min-width: 0;
+    height: 30px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 13px;
+    white-space: nowrap;
     cursor: pointer;
+    transition: background 0.15s, color 0.15s;
   }
   .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip:hover:not(:disabled) { border-color: var(--accent); }
+  .chip:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+  .chip:disabled { opacity: 0.55; cursor: default; }
+  .chip svg { flex: none; }
+  .chip .cv { opacity: 0.6; }
+  .fold { flex: 0 0 auto; }
+  .pane.short .starters, .pane.short .empty .keys { display: none; }
+  .pane.short .empty h2 { font-size: 17px; }
+  .fold-n { max-width: 16ch; }
   .send {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    margin-left: 4px;
     border: 0;
     border-radius: 50%;
     background: var(--accent-fill);
@@ -2803,17 +2952,24 @@
     display: grid;
     place-items: center;
     cursor: pointer;
+    transition: opacity 0.15s;
   }
-  .send:disabled { opacity: 0.4; cursor: default; }
+  .send:disabled { opacity: 0.35; cursor: default; }
+  .send.stop { background: var(--text); color: var(--surface); }
+  .pane[data-w='s'] .fold-n { max-width: 10ch; }
+  .pane.busy[data-w='s'] .fold-n { max-width: 6ch; }
+  .pane[data-w='xs'] .fold-n { max-width: 7ch; }
+  .pane[data-w='s'] .pz-l, .pane[data-w='xs'] .pz-l { display: none; }
+  @media (prefers-reduced-motion: reduce) { .pane, .inputbox, .chip, .send { transition: none; } }
   .linklike { background: none; border: 0; color: var(--accent); text-decoration: underline; cursor: pointer; padding: 0 4px; font: inherit; }
   .banner.limit { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  select.account { max-width: 220px; }
-  select.github { max-width: 200px; }
-  .usage { width: 100%; max-width: calc(64rem + 24px); margin: 0 auto; padding: 0 12px 8px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
+  .usage { width: 100%; max-width: calc(64rem + 24px); margin: 0 auto; padding: 5px 16px 8px; min-height: 30px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; }
   .limmeter { margin-left: auto; display: inline-flex; gap: 10px; background: none; border: 0; padding: 0; color: var(--muted); font: inherit; font-size: 11px; cursor: pointer; }
   .limmeter:hover { color: var(--text); }
-  .lm { display: inline-flex; align-items: center; gap: 4px; }
-  .mini { --c: var(--fill); width: 36px; height: 6px; border-radius: 3px; background: color-mix(in oklab, var(--c) 22%, var(--surface)); overflow: hidden; display: inline-block; }
+  .lm { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+  .rmodel { font-family: var(--mono); font-size: 11px; }
+  .pane[data-w='xs'] .rmodel { display: none; }
+  .mini { --c: var(--fill); width: 34px; height: 4px; border-radius: 99px; background: color-mix(in oklab, var(--c) 22%, var(--surface)); overflow: hidden; display: inline-block; }
   .mini.warn { --c: var(--status-warning); }
   .mini.critical { --c: var(--status-critical); }
   .mini > span { display: block; height: 100%; border-radius: 3px; background: var(--c); }
