@@ -9,6 +9,7 @@ This repository only holds Wren's **downloads**. It has no source code.
 - Website: <https://wren.leangvakhim.com>
 - **Download the latest version:** <https://github.com/leangvakhim/wren-releases/releases/latest>
 - All versions and what changed: <https://wren.leangvakhim.com/releases/>
+- Files of every version: [Releases](https://github.com/leangvakhim/wren-releases/releases)
 - Found a problem? [Open an issue](https://github.com/leangvakhim/wren-releases/issues).
 
 ## Which file do I need?
