@@ -23,6 +23,16 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.2.8
+
+**New home for downloads.** Wren's downloads and updates now come from
+github.com/leangvakhim/wren-releases.
+
+### Improved
+- **Updates from the new download page**: Wren now looks for updates in
+  leangvakhim/wren-releases, where every version (old and new) can be
+  downloaded. Nothing changes for you: updates keep arriving as before.
+
 ## 0.2.7
 
 **Checked releases.** Every new version is now tested on macOS, Windows and
