@@ -23,6 +23,28 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.2
+
+**A cleaner Accounts window.** Less text, one thing per row, and your AIs in
+tabs.
+
+### Improved
+- **Accounts, redesigned**: Claude Code, Codex, Antigravity and GitHub each
+  have their own tab on the left, with a count and a dot when an account
+  needs a look (amber: not signed in or near a limit, red: almost out).
+- **One button per account**: only "Sign in" (or "Switch to this" for
+  Antigravity) shows when needed. Check sign-in, Refresh limits, Sign in
+  again, Rename and Remove are in the ⋯ menu. Double-click a name to rename
+  it; Remove asks inside the row first.
+- **Slim limit meters**: "Session" and "Week" with their percentage; hover
+  for the reset time. Amber at 80%, red at 95%.
+- **Add account** opens a small panel: give it a name and sign in, or use
+  this computer's login. Empty tabs and AIs that aren't installed show a
+  short guide with the install command and a Copy button.
+- The explanations moved behind an ⓘ next to each AI's name.
+- Wren's "no account" and limit banners in a pane now open Accounts on that
+  AI's tab.
+
 ## 0.3.1
 
 **Resizable sidebar.** Make the conversation list as wide as you like, and

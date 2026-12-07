@@ -103,6 +103,17 @@ export function resetText(resetsAt: number | null, now = Date.now()): string {
   return `resets ${d.toLocaleDateString([], { weekday: 'short' })} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
 }
 
+/** "Resets at 12:10 PM" today, "Resets Tuesday 7:00 AM" within a week, else the date. */
+export function resetsLine(resetsAt: number | null, now = Date.now()): string {
+  if (!resetsAt) return 'Reset time not reported';
+  const d = new Date(resetsAt * 1000);
+  if (d.getTime() <= now) return 'Has reset';
+  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (d.toDateString() === new Date(now).toDateString()) return `Resets at ${time}`;
+  if (d.getTime() - now < 7 * 86_400_000) return `Resets ${d.toLocaleDateString([], { weekday: 'long' })} ${time}`;
+  return `Resets ${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}
+
 /** "from your last reply, 3 min ago" / "checked 3 min ago" */
 export function sourceText(l: { checkedAt: number; from?: 'reply' | 'read' }, now = Date.now()): string {
   return l.from === 'reply' ? `from your last reply, ${agoText(l.checkedAt, now)}` : `checked ${agoText(l.checkedAt, now)}`;

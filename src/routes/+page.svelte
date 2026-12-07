@@ -71,6 +71,8 @@
   let defaultFolder = $state('');
   let ready = $state(false);
   let showAccounts = $state(false);
+  /** Tab the Accounts window opens on. */
+  let accountsTab = $state<Provider | 'github'>('claude');
   let showPrivacy = $state(false);
   let showSettings = $state(false);
   let showUsage = $state(false);
@@ -402,7 +404,7 @@
         {defaultFolder}
         closable={layout > 1}
         onactivate={() => (activePane = i)}
-        onopenaccounts={() => (showAccounts = true)}
+        onopenaccounts={(p) => { if (p) accountsTab = p; showAccounts = true; }}
         onconv={(id) => (paneConv[slot] = id)}
         onclose={() => closePane(i)}
         onwork={(busy, paused) => (work[slot] = { busy, paused })}
@@ -417,7 +419,7 @@
 <SettingsDialog bind:open={showSettings} {installed} />
 <UsageDialog bind:open={showUsage} />
 
-<AccountsDialog bind:open={showAccounts} {installed} />
+<AccountsDialog bind:open={showAccounts} bind:tab={accountsTab} {installed} />
 <PhoneDialog bind:open={showPhone} />
 <FeedbackDialog />
 

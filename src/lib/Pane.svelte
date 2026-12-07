@@ -46,7 +46,8 @@
     active: boolean;
     defaultFolder: string;
     onactivate: () => void;
-    onopenaccounts: () => void;
+    /** Opens the Accounts window (on this AI's tab). */
+    onopenaccounts: (provider?: Provider) => void;
     /** Tells the window which saved conversation this pane shows. */
     onconv?: (id: string | null) => void;
     /** Show the × button (hidden when this is the only pane). */
@@ -2084,7 +2085,7 @@
   {:else if !account}
     <p class="banner">
       There's no {providerLabel} account in Wren yet.
-      <button class="linklike" onclick={onopenaccounts}>Open Accounts to add one</button>
+      <button class="linklike" onclick={() => onopenaccounts(config.provider)}>Open Accounts to add one</button>
     </p>
   {:else if account && !accountOk}
     <p class="banner">
@@ -2093,7 +2094,7 @@
       {:else}
         "{account.name}" isn't signed in.
       {/if}
-      <button class="linklike" onclick={onopenaccounts}>Open Accounts to sign in</button>
+      <button class="linklike" onclick={() => onopenaccounts(config.provider)}>Open Accounts to sign in</button>
     </p>
   {/if}
   {#if waiting}
@@ -2117,7 +2118,7 @@
         </select>
         <button class="ghost" onclick={switchAccount}>Switch and continue</button>
       {:else}
-        <button class="linklike" onclick={onopenaccounts}>Add another account</button>
+        <button class="linklike" onclick={() => onopenaccounts(config.provider)}>Add another account</button>
       {/if}
       <button class="ghost" onclick={() => (limitHit = false)} aria-label="Dismiss">Dismiss</button>
     </div>
@@ -2129,7 +2130,7 @@
         <b>{x.level === 'critical' ? '⛔ Almost out:' : '⚠ Near the limit:'}</b>
         the {x.w.label} limit of "{account?.name ?? 'this account'}" is {Math.round(x.pct)}% used{x.w.resets_at ? ` (${resetText(x.w.resets_at, now)})` : ''}.
       </span>
-      {#if x.level === 'critical'}<button class="linklike" onclick={onopenaccounts}>Accounts</button>{/if}
+      {#if x.level === 'critical'}<button class="linklike" onclick={() => onopenaccounts(config.provider)}>Accounts</button>{/if}
       <button class="ghost" onclick={() => (dismissedWarnings[warnKey(x.w.key, x.level, x.w.resets_at)] = true)}>Dismiss</button>
     </div>
   {/each}
