@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import { saveSettings, settings, type OnLimit } from './settings.svelte';
   import { checkForUpdate, updater } from './updater.svelte';
@@ -93,7 +94,7 @@
   }
 </script>
 
-<dialog bind:this={dlg} onclose={() => (open = false)} aria-labelledby="set-title">
+<dialog bind:this={dlg} use:outsideClose={() => resetting} onclose={() => (open = false)} aria-labelledby="set-title">
   <div class="head">
     <h2 id="set-title">Settings</h2>
     <button class="ghost" onclick={() => (open = false)}>Close</button>

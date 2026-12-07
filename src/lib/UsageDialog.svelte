@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import { accounts, findAccount } from './accounts.svelte';
   import LimitBars from './LimitBars.svelte';
@@ -235,7 +236,7 @@
   ]);
 </script>
 
-<dialog bind:this={dlg} onclose={() => (open = false)} aria-labelledby="usage-title">
+<dialog bind:this={dlg} use:outsideClose onclose={() => (open = false)} aria-labelledby="usage-title">
   <div class="head">
     <h2 id="usage-title">Usage</h2>
     <div class="seg" role="group" aria-label="Time range">

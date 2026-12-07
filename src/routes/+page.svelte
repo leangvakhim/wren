@@ -19,13 +19,22 @@
   import { applyTheme, type Theme } from '$lib/theme';
   import { installUpdate, snoozeUpdate, startUpdateChecks, updater, whatsNew } from '$lib/updater.svelte';
   import { renderMarkdown } from '$lib/markdown';
+  import { outsideClose } from '$lib/outsideClose';
   import { DEFAULT_CONFIG, normalizePermission, type PaneConfig, type Provider } from '$lib/types';
 
   // Everything Wren remembers lives in this computer's local app storage.
   const STORE = 'wren.state.v1';
   // `order` maps each on-screen position to a pane slot (0-3), so a pane keeps
   // its live session and settings when another pane is closed and it moves over.
-  type Saved = { layout: number; theme: Theme; configs: PaneConfig[]; sidebar: boolean; order: number[] };
+  type Saved = { layout: number; theme: Theme; configs: PaneConfig[]; sidebar: boolean; sidebarWidth: number; order: number[] };
+  // Sidebar width: drag its edge between these; double-click resets it.
+  const SIDE_DEFAULT = 264;
+  const SIDE_MIN = 200;
+  const SIDE_MAX = 480;
+  /** Dragging this far below the minimum hides the sidebar. */
+  const SIDE_SHUT = 140;
+  /** The panes always keep at least this much room. */
+  const PANES_MIN = 360;
   const isOrder = (o: unknown): o is number[] =>
     Array.isArray(o) && o.length === 4 && [0, 1, 2, 3].every((n) => o.includes(n));
 
@@ -34,6 +43,7 @@
       layout: 1,
       theme: 'system',
       sidebar: true,
+      sidebarWidth: SIDE_DEFAULT,
       order: [0, 1, 2, 3],
       configs: Array.from({ length: 4 }, () => ({ ...DEFAULT_CONFIG })),
     };
@@ -43,6 +53,7 @@
         // older saves may have no account: one is picked once accounts load
         s.configs = s.configs.map((c: PaneConfig) => ({ ...DEFAULT_CONFIG, ...c, permission: normalizePermission(c.permission), accountId: c.accountId ?? '' }));
         if (!isOrder(s.order)) s.order = [0, 1, 2, 3];
+        if (typeof s.sidebarWidth !== 'number' || !Number.isFinite(s.sidebarWidth)) s.sidebarWidth = SIDE_DEFAULT;
         return { ...fallback, ...s };
       }
     } catch {}
@@ -65,6 +76,7 @@
   let showUsage = $state(false);
   let showPhone = $state(false);
   let sidebar = $state(saved.sidebar);
+  let sidebarWidth = $state(Math.min(SIDE_MAX, Math.max(SIDE_MIN, saved.sidebarWidth)));
   // Pane components by slot (to open a saved conversation in the active one).
   let panes = $state<(Pane | undefined)[]>([]);
   // Which saved conversation each slot is showing.
@@ -78,7 +90,7 @@
 
   $effect(() => {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ layout, theme, sidebar, order: $state.snapshot(order), configs: $state.snapshot(configs) }));
+      localStorage.setItem(STORE, JSON.stringify({ layout, theme, sidebar, sidebarWidth, order: $state.snapshot(order), configs: $state.snapshot(configs) }));
     } catch {}
   });
 
@@ -96,6 +108,47 @@
   function pauseAll() {
     const want = !allPaused;
     for (const s of busySlots) panes[s]?.pause(want);
+  }
+
+  let winWidth = $state(window.innerWidth);
+  /** Widest the sidebar may be right now (the panes keep PANES_MIN). */
+  const sideMax = $derived(Math.max(SIDE_MIN, Math.min(SIDE_MAX, winWidth - PANES_MIN)));
+  /** Width while dragging (saved only when you let go), else the saved one. */
+  let dragWidth = $state<number | null>(null);
+  /** Dragged far enough left that letting go hides the sidebar. */
+  let dragShut = $state(false);
+  let dragFrom = { x: 0, w: 0 };
+  const shownWidth = $derived(Math.min(dragWidth ?? sidebarWidth, sideMax));
+
+  function resizeStart(e: PointerEvent) {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragFrom = { x: e.clientX, w: shownWidth };
+    dragWidth = shownWidth;
+    document.documentElement.classList.add('resizing');
+  }
+  function resizeMove(e: PointerEvent) {
+    if (dragWidth == null) return;
+    const w = dragFrom.w + e.clientX - dragFrom.x;
+    dragShut = w < SIDE_SHUT;
+    dragWidth = Math.min(sideMax, Math.max(SIDE_MIN, w));
+  }
+  function resizeEnd() {
+    if (dragWidth == null) return;
+    // Hiding keeps the width you had, so showing it again brings that back.
+    if (dragShut) sidebar = false;
+    else sidebarWidth = dragWidth;
+    dragWidth = null;
+    dragShut = false;
+    document.documentElement.classList.remove('resizing');
+  }
+  function resizeKey(e: KeyboardEvent) {
+    const step = e.shiftKey ? 48 : 16;
+    const to: Record<string, number> = { ArrowLeft: shownWidth - step, ArrowRight: shownWidth + step, Home: SIDE_MIN, End: sideMax };
+    if (!(e.key in to)) return;
+    e.preventDefault();
+    sidebarWidth = Math.min(sideMax, Math.max(SIDE_MIN, to[e.key]));
   }
 
   const MAC = navigator.userAgent.includes('Mac');
@@ -211,7 +264,7 @@
   ];
 </script>
 
-<svelte:window onkeydown={onWindowKey} />
+<svelte:window onkeydown={onWindowKey} bind:innerWidth={winWidth} />
 
 <div class="app">
   <header class="top">
@@ -306,12 +359,35 @@
 
   <div class="body">
   {#if sidebar && ready}
+    {#if !dragShut}
     <Sidebar
+      width={shownWidth}
       activeConvId={paneConv[activeSlot]}
       openConvIds={visible.map((s) => paneConv[s])}
       onopen={(id) => panes[activeSlot]?.openConversation(id)}
       onnew={() => panes[activeSlot]?.startNew()}
     />
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div
+      class="resizer"
+      class:dragging={dragWidth != null}
+      class:shut={dragShut}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the sidebar"
+      aria-valuenow={Math.round(shownWidth)}
+      aria-valuemin={SIDE_MIN}
+      aria-valuemax={sideMax}
+      tabindex="0"
+      title="Drag to resize · double-click to reset"
+      onpointerdown={resizeStart}
+      onpointermove={resizeMove}
+      onpointerup={resizeEnd}
+      onpointercancel={resizeEnd}
+      ondblclick={() => (sidebarWidth = Math.min(SIDE_DEFAULT, sideMax))}
+      onkeydown={resizeKey}
+    ></div>
   {/if}
   <main class="grid" data-layout={layout}>
     {#if ready}
@@ -367,6 +443,7 @@
   class="upd"
   bind:this={updDlg}
   aria-labelledby="upd-title"
+  use:outsideClose={() => updating}
   oncancel={(e) => updating && e.preventDefault()}
   onclose={() => !updating && snoozeUpdate()}
 >
@@ -424,6 +501,28 @@
   .seg button svg { fill: currentColor; }
   .seg button.on { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
   .body { flex: 1; min-height: 0; display: flex; }
+  /* Sits on the sidebar's border: 9 px to grab, a 2 px accent line when used. */
+  .resizer {
+    position: relative;
+    z-index: 2;
+    flex: none;
+    width: 9px;
+    margin: 0 -5px 0 -4px;
+    cursor: col-resize;
+    touch-action: none;
+    outline: none;
+  }
+  .resizer::after {
+    content: '';
+    position: absolute;
+    inset: 0 4px 0 3px;
+    background: transparent;
+    transition: background 0.12s 0.1s;
+  }
+  .resizer:hover::after, .resizer:focus-visible::after, .resizer.dragging::after { background: var(--accent); }
+  .resizer.shut::after { background: var(--muted); }
+  .resizer.shut { cursor: e-resize; }
+  :global(html.resizing), :global(html.resizing *) { cursor: col-resize !important; user-select: none !important; }
   .iconbtn { padding: 4px 7px; }
   .pauseall { display: inline-flex; align-items: center; gap: 6px; }
   .pauseall.on { color: var(--accent); border-color: var(--accent); }

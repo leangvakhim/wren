@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import LoginSheet from './LoginSheet.svelte';
   import LimitBars from './LimitBars.svelte';
@@ -167,7 +168,7 @@
   }
 </script>
 
-<dialog bind:this={dlg} onclose={() => (open = false)} aria-labelledby="acc-title">
+<dialog bind:this={dlg} use:outsideClose={() => !!signingIn || !!agyUsage || !!busyId} onclose={() => (open = false)} aria-labelledby="acc-title">
   <div class="head">
     <h2 id="acc-title">{signingIn ? `Sign in · ${'provider' in signingIn ? PROVIDERS[signingIn.provider].label : 'GitHub'} · ${signingIn.name}` : agyUsage ? 'Antigravity quota' : 'Accounts'}</h2>
     <button class="ghost" onclick={() => (signingIn ? (signingIn = null) : agyUsage ? (agyUsage = null) : (open = false))}>{signingIn || agyUsage ? 'Back' : 'Close'}</button>

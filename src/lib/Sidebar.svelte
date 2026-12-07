@@ -9,6 +9,7 @@
     openConvIds,
     onopen,
     onnew,
+    width = 264,
   }: {
     /** Conversation shown in the active pane. */
     activeConvId: string | null;
@@ -16,6 +17,8 @@
     openConvIds: (string | null)[];
     onopen: (id: string) => void;
     onnew: () => void;
+    /** Width in px (dragged by the handle on its edge). */
+    width?: number;
   } = $props();
 
   const FOLD_KEY = 'wren.sidebar.folded.v1';
@@ -62,7 +65,7 @@
   }
 </script>
 
-<nav class="side" aria-label="Conversations">
+<nav class="side" aria-label="Conversations" style:width="{width}px">
   <div class="top">
     <span class="title">Conversations</span>
     <button class="ghost" onclick={onnew} title="New conversation in the active pane">
@@ -138,7 +141,6 @@
 
 <style>
   .side {
-    width: 264px;
     flex-shrink: 0;
     border-right: 1px solid var(--border);
     background: var(--surface-2);

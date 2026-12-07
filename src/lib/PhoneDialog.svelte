@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { onDestroy } from 'svelte';
   import { cancelPairing, configureRemote, disableTotp, enableTotp, pairPhone, remote, removePhone, renamePhone, resetPasskey, setPasskeyLock, startTotp, type TotpSetup } from './remote.svelte';
   import { copyText } from './markdown';
@@ -135,7 +136,7 @@
   };
 </script>
 
-<dialog bind:this={dlg} onclose={() => { open = false; cancelPairing(); }} aria-labelledby="phone-title">
+<dialog bind:this={dlg} use:outsideClose={() => !!remote.code || !!totpSetup || saving || totpBusy} onclose={() => { open = false; cancelPairing(); }} aria-labelledby="phone-title">
   <div class="head">
     <h2 id="phone-title">Phone</h2>
     <button class="ghost" onclick={() => (open = false)}>Close</button>

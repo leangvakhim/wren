@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import { tick } from 'svelte';
   import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -159,6 +160,7 @@
 
 <dialog
   bind:this={dlg}
+  use:outsideClose={() => sending}
   class:dragging
   onclose={() => (feedback.open = false)}
   oncancel={(e) => sending && e.preventDefault()}

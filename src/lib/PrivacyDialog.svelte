@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import LoginSheet from './LoginSheet.svelte';
   import { accounts, findAccount } from './accounts.svelte';
@@ -25,7 +26,7 @@
   }
 </script>
 
-<dialog bind:this={dlg} onclose={() => { open = false; agySettings = null; }} aria-labelledby="priv-title">
+<dialog bind:this={dlg} use:outsideClose={() => !!agySettings} onclose={() => { open = false; agySettings = null; }} aria-labelledby="priv-title">
   <div class="head">
     <h2 id="priv-title">{agySettings ? 'Antigravity settings' : 'Privacy'}</h2>
     <button class="ghost" onclick={() => (agySettings ? (agySettings = null) : (open = false))}>{agySettings ? 'Back' : 'Close'}</button>

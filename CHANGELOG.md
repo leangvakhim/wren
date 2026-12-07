@@ -23,6 +23,23 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.1
+
+**Resizable sidebar.** Make the conversation list as wide as you like, and
+close windows by clicking beside them.
+
+### New
+- **Resize the sidebar**: drag its right edge to make it anywhere from 200 to
+  480 px wide. Wren remembers the width. Double-click the edge to go back to
+  the normal width, or drag it far to the left to hide the sidebar.
+
+### Improved
+- **Click beside a window to close it**: Feedback, Usage, Privacy, Phone,
+  Accounts, Settings and the update window now close when you click the dimmed
+  area around them, just like the × button. They stay open while something is
+  running in them (a sign-in, sending feedback, an update download, a phone
+  pairing code).
+
 ## 0.3.0
 
 **Wren on your phone.** Use Wren from anywhere through a web page on your
