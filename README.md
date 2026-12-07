@@ -15,7 +15,7 @@ shows their output as chat bubbles. It never reads or stores your login tokens.
    - Codex: `npm install -g @openai/codex` (needs Node.js: <https://nodejs.org>)
    - Antigravity CLI: `curl -fsSL https://antigravity.google/cli/install.sh | bash`
 2. **Download Wren** from the latest release:
-   <https://github.com/leangvakhim/wren/releases/latest>
+   <https://github.com/leangvakhim/wren-releases/releases/latest>
 
    | Your computer | File |
    |---|---|
@@ -91,8 +91,83 @@ Mac, the first launch needs System Settings → Privacy & Security → "Open Any
 | Workflow | Runs on | Does |
 |---|---|---|
 | `ci.yml` (**CI**) | every push and pull request to `main` that touches the app (not `website/`, `designs/` or `.md` files) | svelte-check (app + phone), UI builds, checks that the committed phone page and design runtime are up to date, JS tests (limits, relay), `cargo clippy -D warnings` + `cargo test` on Linux, `cargo clippy` on macOS and Windows. On `main`, if everything passes and the version is new: tags it and starts the release. |
-| `release.yml` | called by CI (or a `v*` tag pushed by hand, or Run workflow) | builds the 4 installers, then **publishes** the release once all four succeeded and starts the website update |
-| `website.yml` | changes to `website/` or `CHANGELOG.md`, a published release, or Run workflow | builds the website and uploads it ([website/deploy.md](website/deploy.md)) |
+| `release.yml` | called by CI (or a `v*` tag pushed by hand, or Run workflow) | builds the 4 installers into a draft release in the **public** repo `leangvakhim/wren-releases`, then **publishes** it once all four succeeded and starts the website update |
+| `releases-repo.yml` (**Releases repo**) | changes to `release-repo/`, or Run workflow | writes the public repo's README and copies every published release of this repo into it (safe to re-run) |
+| `website.yml` | changes to `website/` or `CHANGELOG.md`, the release workflow, or Run workflow | builds the website and uploads it ([website/deploy.md](website/deploy.md)) |
+
+## Releases repo (source private, downloads public)
+
+The source code can stay private: everything people download lives in a
+separate **public** repo, <https://github.com/leangvakhim/wren-releases>, which
+holds no code. `release.yml` builds here and uploads only the finished files
+there; the in-app updater (`tauri.conf.json` → `plugins.updater.endpoints`) and
+the website read from there.
+
+One-time setup:
+
+1. **Create the public repo.** GitHub → New repository → name `wren-releases`,
+   **Public**, nothing else ticked (no README; the workflow writes it).
+2. **Create the token.** GitHub → your picture → Settings → Developer settings →
+   Personal access tokens → **Fine-grained tokens** → Generate new token:
+   name `wren releases`, expiration 1 year (put a reminder in your calendar),
+   Repository access → **Only select repositories** → `wren-releases`,
+   Permissions → Repository permissions → **Contents: Read and write**.
+   Copy the token.
+3. **Store it.** `leangvakhim/wren` → Settings → Secrets and variables →
+   Actions → New repository secret: name `RELEASES_TOKEN`, value = the token.
+4. **Copy the old releases.** Actions → **Releases repo** → Run workflow (it also
+   runs by itself when `release-repo/` changes). It writes the README, copies
+   v0.1.1 … v0.2.7 with all their files (about 2 GB, ~10 min) and updates the
+   website. Check <https://github.com/leangvakhim/wren-releases/releases>.
+
+When the token expires, releases fail with a 401: make a new one (step 2) and
+replace the secret (step 3).
+
+### Moving: copies that still look in this repo
+
+Copies up to 0.2.7 check `leangvakhim/wren`'s latest release for updates. While
+this repo is still public, the release workflow also creates a small release
+here holding only `latest.json` (links pointing to `wren-releases`), so they
+update to a version that knows the new address. So:
+
+1. Release 0.2.8 (or newer) the normal way while this repo is **public**.
+2. Wait about 2 weeks: Wren checks for updates at start and every 6 hours.
+3. Then make this repo private: Settings → General → Danger Zone → Change
+   visibility → Private. From then on the small pointer release is skipped
+   by itself. Copies that never updated have to be downloaded again from the
+   website once.
+4. Build the Mac versions on your Mac (below) and set the variable
+   `MAC_RUNNER` = `self-hosted`, so the private repo doesn't use up its free
+   Actions minutes.
+
+### Build the Mac versions on your Mac
+
+A private repo gets 2,000 free Actions minutes a month, and GitHub's Mac
+runners count 10× (one release ≈ 265 minutes). A **self-hosted runner** on your
+own Mac costs no minutes:
+
+1. Make sure Wren builds on the Mac in Terminal (`npm run tauri build`): Xcode
+   command line tools, Node and rustup are installed.
+2. `leangvakhim/wren` → Settings → Actions → Runners → **New self-hosted
+   runner** → macOS, ARM64. Run the shown commands in Terminal (download, then
+   `./config.sh --url … --token …`; press Enter to keep the default name and
+   labels `self-hosted, macOS, ARM64`). Run them in a Terminal where `node -v`
+   and `cargo -V` work: the runner remembers that PATH.
+3. Start it in the background, also after a restart: `./svc.sh install` then
+   `./svc.sh start` (in the runner folder). It runs while you're logged in.
+4. Settings → Secrets and variables → Actions → **Variables** → New repository
+   variable: `MAC_RUNNER` = `self-hosted`.
+
+With `MAC_RUNNER` set, both Mac builds of a release run on your Mac (one after
+the other, ~10 min each on the first run, faster later because the build folder
+is kept), and CI's macOS/Windows compile checks only run when the version goes
+up. Linux and Windows still build on GitHub (~35 minutes per release). If the
+Mac is asleep, the release waits; after 24 hours GitHub cancels it, and **Re-run
+failed jobs** continues. Delete the variable to go back to GitHub's Mac runners.
+
+Only use the self-hosted runner with the PRIVATE repo: on a public repo, other
+people's pull requests could run code on your Mac. (CI never sends pull
+requests to it.)
 
 ## Release for macOS, Windows and Linux
 
@@ -104,7 +179,8 @@ Mac, the first launch needs System Settings → Privacy & Security → "Open Any
    - **CI** runs the checks. The version files must agree, and the new version
      needs its CHANGELOG section, or CI stops with a message saying what's missing.
    - When everything passes, CI tags the commit `v<version>` and starts **release**.
-   - After the four builds (about 15–25 min) the release is **published**:
+   - After the four builds (about 15–25 min) the release is **published** in
+     <https://github.com/leangvakhim/wren-releases>:
      installed copies see the update and the website shows the new version.
      If a build fails, the release stays a draft and nothing is published. Fix
      the problem, then use **Re-run failed jobs** on that run.
@@ -117,7 +193,7 @@ Files: macOS `Wren_<v>_aarch64.dmg` / `Wren_<v>_x64.dmg`, Windows
 
 ## Updates
 
-Installed copies check the latest **published** GitHub release (`latest.json`) at
+Installed copies check the latest **published** release in `leangvakhim/wren-releases` (`latest.json`) at
 start and every 6 hours. When a newer version exists, an **Update available**
 button appears in the top bar: one click downloads, installs and restarts Wren
 (accounts and conversations stay). Settings → Updates → Check for updates does it
@@ -133,15 +209,17 @@ Updates are signed. One-time setup (already done for this repo):
    `TAURI_SIGNING_PRIVATE_KEY` (text of `wren.key`) and
    `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
+Copies up to 0.2.7 look in `leangvakhim/wren` instead (see "Releases repo").
+
 Copies of 0.1.0 have no updater: install 0.1.1 by hand once.
 
 ## Website
 
 <https://wren.leangvakhim.com> (home + `/releases/`) is built from `website/src`
 by `node website/build.mjs`. The build takes the version, the download links and
-the release notes from `CHANGELOG.md` and the latest **published** GitHub release.
+the release notes from `CHANGELOG.md` and the latest **published** release in `leangvakhim/wren-releases`.
 `.github/workflows/website.yml` uploads it after every change to `website/` or
-`CHANGELOG.md`, and whenever a release is published. Server setup, secrets and
+`CHANGELOG.md`, and after every release. Server setup, secrets and
 everyday use: [website/deploy.md](website/deploy.md).
 
 ## Using Wren

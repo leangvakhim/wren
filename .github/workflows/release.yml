@@ -1,7 +1,14 @@
 # Builds Wren for macOS (Apple Silicon + Intel), Windows and Linux, puts the
 # installers (plus latest.json and signatures for in-app updates) on a GitHub
-# release, and PUBLISHES it once all four builds succeeded. Installed copies
-# then see the update, and the website switches to the new version.
+# release in the PUBLIC releases repo (leangvakhim/wren-releases), and PUBLISHES
+# it once all four builds succeeded. Installed copies then see the update, and
+# the website switches to the new version. The source code stays in this repo
+# (which can be private); only the finished files go to the public repo.
+#
+# Needs the secret RELEASES_TOKEN: a fine-grained token that can write the
+# releases repo's contents (README → "Releases repo"). The repository variable
+# MAC_RUNNER = 'self-hosted' builds the two Mac versions on your own Mac
+# (a self-hosted runner, free); without it GitHub's Mac runners are used.
 #
 # Normally CI starts it (ci.yml): bump the version in the 5 version files, add
 # the CHANGELOG.md section, push to main. When the checks pass, CI tags the
@@ -26,6 +33,9 @@ on:
         type: string
         required: true
 
+env:
+  RELEASE_REPO: leangvakhim/wren-releases   # the PUBLIC repo that holds the releases
+
 jobs:
   build:
     permissions:
@@ -34,20 +44,34 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: 'macos-latest' # Apple Silicon Macs (M1 and newer)
+          - platform: 'macos' # Apple Silicon Macs (M1 and newer)
             args: '--target aarch64-apple-darwin'
-          - platform: 'macos-latest' # Intel Macs
+          - platform: 'macos' # Intel Macs
             args: '--target x86_64-apple-darwin'
           - platform: 'ubuntu-22.04' # .deb, .rpm and .AppImage
             args: ''
           - platform: 'windows-latest' # .msi and setup .exe
             args: ''
 
-    runs-on: ${{ matrix.platform }}
+    # Mac builds: your own Mac when MAC_RUNNER is 'self-hosted' (no Actions
+    # minutes; the job waits while that Mac sleeps), else GitHub's Mac runner.
+    runs-on: ${{ matrix.platform != 'macos' && matrix.platform || (vars.MAC_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS"]') || 'macos-latest') }}
     steps:
+      - name: Check the releases repo token
+        shell: bash
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$RELEASES_TOKEN" ]; then
+            echo "::error::The secret RELEASES_TOKEN is missing. Create it as described in README.md → \"Releases repo\"."
+            exit 1
+          fi
+
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag || github.ref }}
+          # On your own Mac, keep src-tauri/target between releases (much faster).
+          clean: ${{ runner.environment != 'self-hosted' }}
 
       # The release is named after the version in tauri.conf.json, not the tag.
       # A tag like v0.1.3 on a commit that still says 0.1.1 would build 0.1.1
@@ -75,12 +99,27 @@ jobs:
           cache: npm
 
       - name: Install Rust
+        if: runner.environment != 'self-hosted'
         uses: dtolnay/rust-toolchain@stable
         with:
           # Only the Mac runners need the extra targets.
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.platform == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      # Your own Mac: use its Rust (rustup) as it is, only add the two Mac targets.
+      - name: Use this Mac's Rust
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            echo "::error::rustup isn't installed for the user running the GitHub runner on this Mac (see README.md → \"Build the Mac versions on your Mac\")."
+            exit 1
+          fi
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Cache Rust builds
+        if: runner.environment != 'self-hosted'
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
@@ -114,12 +153,18 @@ jobs:
       - name: Build and upload to the draft release
         uses: tauri-apps/tauri-action@v1
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Writes to the public releases repo, not this one.
+          GITHUB_TOKEN: ${{ secrets.RELEASES_TOKEN }}
           # Signs the update files so installed copies of Wren accept them
           # (repo Settings → Secrets and variables → Actions).
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          owner: leangvakhim
+          repo: wren-releases
+          # The tag is created in the releases repo, on ITS main branch (this
+          # repo's commits don't exist there).
+          releaseCommitish: main
           tagName: v__VERSION__ # replaced with the version in tauri.conf.json
           releaseName: 'Wren v__VERSION__'
           releaseBody: |
@@ -152,7 +197,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
-      contents: write   # publish the release
+      contents: write   # the pointer release in this repo (while it's public)
       actions: write    # start the website workflow
     steps:
       - uses: actions/checkout@v5
@@ -161,28 +206,27 @@ jobs:
 
       - name: Publish the release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         shell: bash
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           tag="v$version"
-          id=$(gh api "repos/$REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -1)
+          id=$(gh api "repos/$RELEASE_REPO/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id" | head -1)
           if [ -z "$id" ]; then
-            echo "::error::No release for $tag found."
+            echo "::error::No release for $tag found in $RELEASE_REPO."
             exit 1
           fi
-          if [ "$(gh api "repos/$REPO/releases/$id" --jq .draft)" != "true" ]; then
+          if [ "$(gh api "repos/$RELEASE_REPO/releases/$id" --jq .draft)" != "true" ]; then
             echo "$tag is already published."
             exit 0
           fi
           # The updater reads latest.json: it must list all four platforms.
-          asset=$(gh api "repos/$REPO/releases/$id/assets" --paginate --jq '.[] | select(.name == "latest.json") | .id')
+          asset=$(gh api "repos/$RELEASE_REPO/releases/$id/assets" --paginate --jq '.[] | select(.name == "latest.json") | .id')
           if [ -z "$asset" ]; then
             echo "::error::$tag has no latest.json; not publishing."
             exit 1
           fi
-          platforms=$(gh api -H 'Accept: application/octet-stream' "repos/$REPO/releases/assets/$asset" | jq -r '.platforms | keys | join(" ")')
+          platforms=$(gh api -H 'Accept: application/octet-stream' "repos/$RELEASE_REPO/releases/assets/$asset" | jq -r '.platforms | keys | join(" ")')
           echo "latest.json platforms: $platforms"
           for p in darwin-aarch64 darwin-x86_64 linux-x86_64 windows-x86_64; do
             case " $platforms " in
@@ -190,7 +234,36 @@ jobs:
               *) echo "::error::latest.json has no $p; not publishing."; exit 1 ;;
             esac
           done
-          gh api -X PATCH "repos/$REPO/releases/$id" -F draft=false -f make_latest=true --jq '"Published " + .name + ": " + .html_url'
+          gh api -X PATCH "repos/$RELEASE_REPO/releases/$id" -F draft=false -f make_latest=true --jq '"Published " + .name + ": " + .html_url'
+
+      # Copies of Wren up to 0.2.7 look for updates in THIS repo's latest
+      # release. While this repo is still public, give them a small release here
+      # that holds only latest.json (its download links point to the releases
+      # repo), so they update to a version that knows the new address. Skipped
+      # automatically once this repo is private.
+      - name: Point older copies to the releases repo
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SOURCE_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if [ "$(gh api "repos/$SOURCE_REPO" --jq .private)" != "false" ]; then
+            echo "$SOURCE_REPO is private: nothing to do."
+            exit 0
+          fi
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          tag="v$version"
+          dir=$(mktemp -d)
+          gh release download "$tag" -R "$RELEASE_REPO" -p latest.json -D "$dir"
+          if gh release view "$tag" -R "$SOURCE_REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" "$dir/latest.json" -R "$SOURCE_REPO" --clobber
+            gh release edit "$tag" -R "$SOURCE_REPO" --draft=false --latest
+          else
+            gh release create "$tag" "$dir/latest.json" -R "$SOURCE_REPO" --verify-tag --latest \
+              --title "Wren $tag" \
+              --notes "Wren's downloads have moved to https://github.com/$RELEASE_REPO/releases. This release only tells older copies of Wren where to find updates."
+          fi
+          echo "Pointer release $tag created in $SOURCE_REPO."
 
       # A release published by this workflow doesn't trigger other workflows
       # (GitHub rule for its built-in token), so start the website update here.

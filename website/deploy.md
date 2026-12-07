@@ -9,7 +9,7 @@ A step-by-step guide for **this** setup. Do the parts in order. Each step shows 
 | DNS | Cloudflare, **DNS only (grey cloud)** to start. The orange proxy is [Part 8](#part-8--later-turn-on-cloudflares-proxy-orange-cloud). |
 | HTTPS | Free Let's Encrypt certificate, renewed automatically |
 | Files | Static pages (no app, no database) in `/var/www/wren`, served by the Nginx that already serves Sitelet |
-| Source | The public repo `leangvakhim/wren`, folder `website/` |
+| Source | The repo `leangvakhim/wren` (can be private), folder `website/`; downloads come from the public `leangvakhim/wren-releases` |
 | Updates | Automatic: GitHub Actions builds the site and uploads it after every change, and when you publish a Wren release |
 
 Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in this guide changes it.
@@ -96,7 +96,7 @@ Open <http://localhost:8080> and <http://localhost:8080/releases/>. Press `Ctrl+
 
 > `website/dist/` is the built site. It's in `.gitignore`, because GitHub builds it again for every deploy.
 >
-> `designs/` (the drafts and Wren's saved versions of them) isn't needed for the website. Add it too (`git add designs`) only if you want the drafts in the public repo.
+> `designs/` (the drafts and Wren's saved versions of them) isn't needed for the website. Add it too (`git add designs`) only if you want the drafts in the repo.
 
 ### 1.2 Commit and push
 
@@ -145,16 +145,16 @@ dig +short wren.leangvakhim.com
 
 ## Part 3 — 🖥️ Get the Wren repo onto the server
 
-The repo is public, so no deploy key is needed (unlike Sitelet).
+The server only needs the `website/deploy` folder, and the repo can be private, so copy that folder from the Mac instead of cloning:
 
 ```bash
-ssh vakhim@169.58.206.89
-git clone https://github.com/leangvakhim/wren.git ~/wren
-ls ~/wren/website/deploy
+# 💻 Mac, in the Wren folder
+ssh vakhim@169.58.206.89 'mkdir -p ~/wren/website'
+scp -r website/deploy vakhim@169.58.206.89:~/wren/website/
+ssh vakhim@169.58.206.89 'ls ~/wren/website/deploy'
 ```
 
 ✅ `nginx  setup-server.sh`
-❌ `destination path '/home/vakhim/wren' already exists`: update it instead with `cd ~/wren && git pull`.
 
 > The server only needs the repo for the setup script and the Nginx file. The website itself arrives from GitHub Actions in Part 6.
 
@@ -289,8 +289,11 @@ Releases are automatic now (see the README's **CI/CD** section). You only do ste
 ### 7.3 If the setup script or the Nginx file changes later
 
 ```bash
+# 💻 Mac, in the Wren folder: copy the new files
+scp -r website/deploy vakhim@169.58.206.89:~/wren/website/
+
 # 🖥️ Server
-cd ~/wren && git pull
+cd ~/wren
 sudo bash website/deploy/setup-server.sh wren.leangvakhim.com YOUR_EMAIL
 ```
 

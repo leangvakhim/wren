@@ -1,0 +1,88 @@
+# Sets up the PUBLIC releases repo (leangvakhim/wren-releases): writes its
+# README (from release-repo/README.md) and copies every published release of
+# this repo into it (notes + all files), so the old versions stay downloadable
+# after this repo becomes private. Safe to run again: releases and files that
+# are already there are skipped. Afterwards it updates the website.
+#
+# Runs when release-repo/ or this file change on main, or by hand
+# (Actions → Releases repo → Run workflow). Needs the secret RELEASES_TOKEN
+# (README.md → "Releases repo").
+name: Releases repo
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release-repo/**'
+      - '.github/workflows/releases-repo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write   # start the website workflow at the end
+
+# Same queue as website.yml: a website build never runs while releases are
+# still being copied (it would list only some of them).
+concurrency:
+  group: website-deploy
+  cancel-in-progress: false
+
+env:
+  RELEASE_REPO: leangvakhim/wren-releases
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the token
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::The secret RELEASES_TOKEN is missing (README.md → \"Releases repo\")."
+            exit 1
+          fi
+          if ! gh api "repos/$RELEASE_REPO" --jq .full_name >/dev/null; then
+            echo "::error::$RELEASE_REPO doesn't exist or RELEASES_TOKEN can't see it."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$RELEASE_REPO" --jq .private)" != "false" ]; then
+            echo "::error::$RELEASE_REPO must be PUBLIC, or nobody can download Wren."
+            exit 1
+          fi
+
+      # Also gives an empty repo its first commit and its main branch, which
+      # the releases' tags are created on.
+      - name: Write the README
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          want=$(base64 -w0 release-repo/README.md)
+          sha=$(gh api "repos/$RELEASE_REPO/contents/README.md" --jq .sha 2>/dev/null || true)
+          have=$(gh api "repos/$RELEASE_REPO/contents/README.md" --jq .content 2>/dev/null | tr -d '\n' || true)
+          if [ -n "$sha" ] && [ "$have" = "$want" ]; then
+            echo "README is up to date."
+          elif [ -n "$sha" ]; then
+            gh api -X PUT "repos/$RELEASE_REPO/contents/README.md" -f message="Update README" -f content="$want" -f sha="$sha" -f branch=main --jq .commit.sha
+          else
+            gh api -X PUT "repos/$RELEASE_REPO/contents/README.md" -f message="README" -f content="$want" --jq .commit.sha
+          fi
+          default=$(gh api "repos/$RELEASE_REPO" --jq .default_branch)
+          if [ "$default" != "main" ]; then
+            echo "::error::$RELEASE_REPO's default branch is '$default'; the release workflow expects 'main'."
+            exit 1
+          fi
+
+      - name: Copy the published releases
+        env:
+          SOURCE_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/copy_releases.py
+
+      - name: Update the website
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run website.yml -R "$GITHUB_REPOSITORY" --ref main

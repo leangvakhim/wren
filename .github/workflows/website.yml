@@ -3,7 +3,8 @@
 #
 # Runs when:
 #   - website files, CHANGELOG.md or this workflow change on main;
-#   - you PUBLISH a Wren release on GitHub (new version + download links);
+#   - release.yml published a new Wren release (it starts this workflow; the
+#     releases live in the public repo leangvakhim/wren-releases);
 #   - you press "Run workflow" (Actions → Website).
 # The upload only happens when the repository variable WEBSITE_DEPLOY is 'true';
 # otherwise the site is only built (a check that it still builds).

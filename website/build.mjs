@@ -19,7 +19,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeF
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO = 'leangvakhim/wren';
+const REPO = 'leangvakhim/wren-releases';   // the PUBLIC repo with the downloads (the code repo is private)
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const SRC = join(HERE, 'src');
@@ -99,7 +99,9 @@ async function githubReleases() {
   const out = new Map();
   for (const r of list) {
     const v = /^v?(\d+\.\d+\.\d+)$/.exec(r.tag_name ?? '')?.[1];
-    if (v && !r.draft && !r.prerelease) out.set(v, (r.published_at ?? '').slice(0, 10) || null);
+    // Releases copied from the old repo keep their real date in a comment in the notes.
+    const copied = /<!-- wren-published: (\d{4}-\d{2}-\d{2}) -->/.exec(r.body ?? '')?.[1];
+    if (v && !r.draft && !r.prerelease) out.set(v, copied || (r.published_at ?? '').slice(0, 10) || null);
   }
   return out;
 }

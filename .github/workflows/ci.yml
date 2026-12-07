@@ -4,7 +4,9 @@
 #     ├─ versions    the 5 version files agree; a new version has a CHANGELOG.md section
 #     ├─ linux       svelte-check (app + phone), builds, design runtime up to date,
 #     │              JS tests (limits, relay), cargo clippy + cargo test
-#     └─ platforms   cargo clippy on macOS and Windows (code that only exists there)
+#     └─ platforms   cargo clippy on macOS and Windows (code that only exists there).
+#                    With MAC_RUNNER = 'self-hosted' (private repo, Mac builds on
+#                    your own Mac) only when the version goes up, to save minutes.
 #
 #   push to main, all green, and the version has no tag yet (you bumped it):
 #     ├─ tag         creates the tag v<version> on that commit
@@ -171,17 +173,24 @@ jobs:
 
   platforms:
     name: Compile on ${{ matrix.name }}
+    needs: versions
+    # A private repo pays for Actions minutes (macOS 10x, Windows 2x). With
+    # MAC_RUNNER = 'self-hosted' these checks only run for a new version, and
+    # never for pull requests (a self-hosted runner must not run outside code).
+    if: vars.MAC_RUNNER != 'self-hosted' || (github.event_name == 'push' && needs.versions.outputs.new == 'true')
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: macOS
-            os: macos-latest
+            os: macos
           - name: Windows
             os: windows-latest
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os != 'macos' && matrix.os || (vars.MAC_RUNNER == 'self-hosted' && fromJSON('["self-hosted","macOS"]') || 'macos-latest') }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          clean: ${{ runner.environment != 'self-hosted' }}
 
       - uses: actions/setup-node@v5
         with:
@@ -189,10 +198,19 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
+        if: runner.environment != 'self-hosted'
         with:
           components: clippy
 
+      - name: Use this Mac's Rust
+        if: runner.environment == 'self-hosted'
+        shell: bash
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          "$HOME/.cargo/bin/rustup" component add clippy
+
       - uses: swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
         with:
           workspaces: './src-tauri -> target'
 
