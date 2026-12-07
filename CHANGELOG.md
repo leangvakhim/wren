@@ -29,10 +29,16 @@ sentence from the bold first line, and the date from the GitHub release.
 phone, no app to install, end-to-end encrypted through remote.wren.leangvakhim.com.
 
 ### New
-- **Phone link ready to use**: Wren's Phone window now uses Wren's own relay at
-  remote.wren.leangvakhim.com. Paste the access key, scan the pairing code, and
-  chat with your open panes, answer approvals and questions, and start tasks
-  from your phone.
+- **Phone link ready to use, for everyone**: Wren's Phone window uses Wren's own
+  relay at remote.wren.leangvakhim.com. Nothing to type: click Turn on, scan the
+  pairing code, and chat with your open panes, answer approvals and questions,
+  and start tasks from your phone. Each Wren gets its own private place on the
+  relay, so friends and family can use it too, each with only their own computer.
+- **Extra checks (optional)**: ask new phones for the code from your
+  authenticator app (Google Authenticator, Microsoft Authenticator…), and lock
+  Wren on the phone with Face ID or fingerprint when it opens and after 5
+  minutes away. If Face ID fails, use the code or allow the phone on the computer.
+- **Light / Dark on the phone**: Settings → Appearance: System, Light or Dark.
 - **Changes on the phone**: see which files changed since the last commit, with
   a colored diff for each. In folders without git, the files the AI edited in
   the chat.
@@ -47,6 +53,13 @@ phone, no app to install, end-to-end encrypted through remote.wren.leangvakhim.c
 - **When the computer is away**: the phone says your computer is asleep or Wren
   is closed, and when it was last seen, instead of only "Reconnecting".
 - **Large files reach the phone**: answers bigger than one message are sent in parts.
+- **Phone screens redesigned**: long chat titles and folder names wrap instead
+  of being cut off, saved chats are grouped by day with a search box, and Pause
+  and Stop in a chat are compact buttons so the title has room.
+
+### Changed
+- The relay address can't be changed any more, and there's no access key.
+  Phones paired with an older version of Wren have to be paired again.
 
 ## 0.2.9
 

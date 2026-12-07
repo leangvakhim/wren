@@ -7,6 +7,7 @@
   import NewTask from './NewTask.svelte';
   import Settings from './Settings.svelte';
   import Feedback from './Feedback.svelte';
+  import Lock from './Lock.svelte';
   import { ago, folderOf, paneState } from './util';
 
   type View = { kind: 'home' } | { kind: 'pane'; slot: number } | { kind: 'new' } | { kind: 'chats' } | { kind: 'settings' } | { kind: 'feedback' };
@@ -83,6 +84,34 @@
 
   const panes = $derived([...(link.app?.panes ?? [])].sort((a, b) => a.pos - b.pos));
   const mustAddFirst = $derived(isIOS() && !standalone());
+
+  // ---- saved chats: search + groups by day ----
+  let query = $state('');
+  const history = $derived(link.app?.history ?? []);
+  const found = $derived.by(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return history;
+    return history.filter((h) => `${h.title} ${h.cwd} ${PROVIDERS[h.provider].label}`.toLowerCase().includes(q));
+  });
+  const groups = $derived.by(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const today = start.getTime();
+    const bounds: [string, number][] = [
+      ['Today', today],
+      ['Yesterday', today - 86_400_000],
+      ['Earlier this week', today - 6 * 86_400_000],
+      ['Earlier this month', today - 29 * 86_400_000],
+      ['Older', -Infinity],
+    ];
+    const out: { label: string; items: typeof history }[] = [];
+    for (const h of [...found].sort((a, b) => b.updatedAt - a.updatedAt)) {
+      const label = bounds.find(([, from]) => h.updatedAt >= from)![0];
+      if (out.at(-1)?.label !== label) out.push({ label, items: [] });
+      out.at(-1)!.items.push(h);
+    }
+    return out;
+  });
 </script>
 
 <div class="app">
@@ -133,6 +162,8 @@
       <Logo size={56} color="var(--accent-fill)" hole="var(--bg)" />
       <p>Connecting to Wren…</p>
     </div>
+  {:else if link.lock && link.stage === 'ready'}
+    <Lock />
   {:else}
     {#if link.stage !== 'ready'}
       <div class="offline" role="status">
@@ -154,63 +185,94 @@
     {:else if view.kind === 'feedback'}
       <Feedback onback={() => go({ kind: 'settings' })} />
     {:else}
-      <header class="top">
-        <Logo size={26} color="var(--accent-fill)" hole="var(--bg)" />
+      <header class="top home">
+        <Logo size={28} color="var(--accent-fill)" hole="var(--bg)" />
         <div class="who">
-          <b>wren</b>
-          <small><span class="dot" class:on={link.stage === 'ready'}></span>{link.host || 'Your computer'}</small>
+          <b class="brand">wren</b>
+          <small><span class="dot" class:on={link.stage === 'ready'}></span><span class="ellipsis">{link.host || 'Your computer'}</span></small>
         </div>
         <button class="ghost icon" onclick={() => go({ kind: 'settings' })} aria-label="Settings">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
         </button>
       </header>
 
-      <div class="tabs" role="tablist">
-        <button role="tab" aria-selected={view.kind === 'home'} class:on={view.kind === 'home'} onclick={() => go({ kind: 'home' })}>Open now</button>
-        <button role="tab" aria-selected={view.kind === 'chats'} class:on={view.kind === 'chats'} onclick={() => go({ kind: 'chats' })}>Saved chats</button>
+      <div class="tabs seg" role="tablist" aria-label="Chats">
+        <button role="tab" aria-selected={view.kind === 'home'} class:on={view.kind === 'home'} onclick={() => go({ kind: 'home' })}>
+          Open now{#if panes.length}<span class="count">{panes.length}</span>{/if}
+        </button>
+        <button role="tab" aria-selected={view.kind === 'chats'} class:on={view.kind === 'chats'} onclick={() => go({ kind: 'chats' })}>
+          Saved chats{#if history.length}<span class="count">{history.length}</span>{/if}
+        </button>
       </div>
 
       {#if error}<p class="err pad" role="alert">{error}</p>{/if}
+
+      {#snippet folderLine(cwd: string, extra: string)}
+        <span class="sub">
+          <svg class="ficon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" /></svg>
+          <span class="fname">{folderOf(cwd) || 'No folder'}{extra}</span>
+        </span>
+      {/snippet}
 
       {#if view.kind === 'home'}
         <ul class="list">
           {#each panes as p (p.slot)}
             {@const st = paneState(p)}
             <li>
-              <button class="card" onclick={() => go({ kind: 'pane', slot: p.slot })}>
+              <button class="card chat-card" class:need={st.tone === 'need'} onclick={() => go({ kind: 'pane', slot: p.slot })}>
                 <span class="row1">
-                  <b class="ai" style={`--c: var(--series-${p.provider})`}>{PROVIDERS[p.provider].label}</b>
+                  <span class="ai" style={`--c: var(--series-${p.provider})`}><i class="aidot"></i>{PROVIDERS[p.provider].label}</span>
                   <span class={`state ${st.tone}`}>{st.text}</span>
                 </span>
                 <span class="title">{p.title || 'New conversation'}</span>
-                <span class="sub">{folderOf(p.cwd) || 'No folder'}{p.accountName ? ` · ${p.accountName}` : ''}</span>
+                {@render folderLine(p.cwd, p.accountName ? ` · ${p.accountName}` : '')}
               </button>
             </li>
           {:else}
-            <li class="muted pad">Nothing open on the computer yet.</li>
+            <li class="empty">
+              <Logo size={40} color="var(--border)" hole="var(--bg)" />
+              <p>Nothing is open on {link.host || 'the computer'} yet.</p>
+            </li>
           {/each}
         </ul>
-        <div class="pad">
-          <button class="primary big" disabled={link.stage !== 'ready' || !link.app?.canAdd} onclick={() => go({ kind: 'new' })}>+ New task</button>
+        <div class="pad newtask">
+          <button class="primary big" disabled={link.stage !== 'ready' || !link.app?.canAdd} onclick={() => go({ kind: 'new' })}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            New task
+          </button>
           {#if link.app && !link.app.canAdd}<p class="muted small">All 4 panes are in use on the computer. Open one and start a new chat there, or close a pane.</p>{/if}
         </div>
       {:else}
-        <ul class="list">
-          {#each link.app?.history ?? [] as h (h.id)}
-            <li>
-              <button class="card" disabled={busy} onclick={() => openChat(h.id)}>
-                <span class="row1">
-                  <b class="ai" style={`--c: var(--series-${h.provider})`}>{PROVIDERS[h.provider].label}</b>
-                  <span class="muted small">{ago(h.updatedAt)}</span>
-                </span>
-                <span class="title">{h.title || 'Untitled'}</span>
-                <span class="sub">{folderOf(h.cwd)}</span>
-              </button>
-            </li>
-          {:else}
-            <li class="muted pad">No saved chats yet.</li>
-          {/each}
-        </ul>
+        {#if history.length > 5}
+          <div class="search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+            <input type="search" bind:value={query} placeholder="Search chats" aria-label="Search saved chats" autocomplete="off" />
+          </div>
+        {/if}
+        {#each groups as g (g.label)}
+          <h2 class="group">{g.label}</h2>
+          <ul class="list">
+            {#each g.items as h (h.id)}
+              <li>
+                <button class="card chat-card" disabled={busy} onclick={() => openChat(h.id)}>
+                  <span class="row1">
+                    <span class="ai" style={`--c: var(--series-${h.provider})`}><i class="aidot"></i>{PROVIDERS[h.provider].label}</span>
+                    <span class="when">{ago(h.updatedAt)}</span>
+                  </span>
+                  <span class="title">{h.title || 'Untitled'}</span>
+                  {@render folderLine(h.cwd, '')}
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <div class="list">
+            <div class="empty">
+              <Logo size={40} color="var(--border)" hole="var(--bg)" />
+              <p>{query.trim() ? `No saved chat matches “${query.trim()}”.` : 'No saved chats yet.'}</p>
+            </div>
+          </div>
+        {/each}
       {/if}
     {/if}
   {/if}

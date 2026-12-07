@@ -1,18 +1,24 @@
 /**
  * A stand-in for Wren's desktop side (encryption like src-tauri/src/remote),
  * with sample panes, to check the phone page in a browser:
- *   node --experimental-strip-types phone/test/fake-wren.ts <relay base> <access key>
+ *   node --experimental-strip-types phone/test/fake-wren.ts <relay base>
  * Prints the pairing link, then one line per phone request.
+ * FAKE_LOCK=code|face shows the lock screens (code 123456; Face ID isn't checked
+ * here: src-tauri/src/remote/twofa.rs is tested on its own).
  */
 import { b64, pairProof, random, unb64 } from '../src/protocol.ts';
 
-const [relay, key] = process.argv.slice(2);
+const [relay] = process.argv.slice(2);
+const LOCK = process.env.FAKE_LOCK ?? '';
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 const host = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
 const hostPub = new Uint8Array(await crypto.subtle.exportKey('raw', host.publicKey));
-const room = b64(random(16));
+// Like Wren: its own signing key proves its room to the relay (relay/src/core.ts).
+const signer = (await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+const signerPub = new Uint8Array(await crypto.subtle.exportKey('raw', signer.publicKey));
+let room = '';
 const secret = random(32);
 
 class Box {
@@ -34,7 +40,7 @@ class Box {
   }
 }
 
-const conns = new Map<number, { send: Box; recv: Box; q: Promise<unknown> }>();
+const conns = new Map<number, { send: Box; recv: Box; q: Promise<unknown>; lock: string | null; dev: string; name: string }>();
 const ws = new WebSocket(relay.replace(/^http/, 'ws') + '/host');
 const raw = (c: number, d: unknown) => ws.send(JSON.stringify({ t: 'msg', c, d: JSON.stringify(d) }));
 async function sendApp(c: number, m: unknown) {
@@ -99,6 +105,11 @@ const pane = (slot: number, reset = false) => ({ t: 'pane', slot, meta: panes[sl
 const watching = new Map<number, number | null>();
 
 async function onReq(c: number, r: Record<string, unknown>) {
+  const conn = conns.get(c);
+  if (conn?.lock !== null && conn?.lock !== undefined && !['unlock_code', 'passkey_register', 'passkey_unlock', 'unlock_ask', 'visible'].includes(String(r.op))) {
+    return sendApp(c, { t: 'res', id: r.id, ok: false, error: 'Unlock Wren on this phone first.' });
+  }
+  if (conn && ['unlock_code', 'passkey_register', 'passkey_unlock', 'unlock_ask'].includes(String(r.op))) return unlockOp(c, conn, r);
   console.log('REQ ' + JSON.stringify(r));
   const reply = (data: unknown = null) => sendApp(c, { t: 'res', id: r.id, ok: true, data });
   const slot = r.slot as number;
@@ -223,10 +234,48 @@ async function onReq(c: number, r: Record<string, unknown>) {
   }
 }
 
-ws.onopen = () => ws.send(JSON.stringify({ t: 'auth', room, key }));
+function lockMsg(c: { dev: string; name: string }, need: string, error: string | null = null) {
+  return { t: 'lock', need, code: LOCK === 'code' || LOCK === 'face', challenge: b64(random(32)), cred: need === 'unlock' ? b64(random(16)) : null, rp: new URL(relay).hostname, origin: new URL(relay).origin, user: b64(enc.encode(c.dev)), name: c.name, host: "Vakhim's MacBook Air", error };
+}
+
+async function unlockOp(c: number, conn: { lock: string | null; dev: string; name: string }, r: Record<string, unknown>) {
+  const ok = () => sendApp(c, { t: 'res', id: r.id, ok: true, data: null });
+  const open = async () => {
+    conn.lock = null;
+    await sendApp(c, { t: 'unlocked' });
+    await sendApp(c, app());
+  };
+  if (r.op === 'unlock_code') {
+    if (r.code !== '123456') return sendApp(c, { t: 'res', id: r.id, ok: false, error: "That code isn't right (or was already used). Type the newest code from your authenticator app." });
+    await ok();
+    if (LOCK === 'face' && conn.lock === 'code') {
+      conn.lock = 'register';
+      return sendApp(c, lockMsg(conn, 'register'));
+    }
+    return open();
+  }
+  if (r.op === 'passkey_register' || r.op === 'passkey_unlock') {
+    console.log(`PASSKEY ${r.op} cred=${String(r.cred ?? '').slice(0, 8)} client=${JSON.parse(new TextDecoder().decode(unb64(String(r.client)))).type}`);
+    await ok();
+    return open();
+  }
+  if (r.op === 'unlock_ask') {
+    await ok();
+    conn.lock = 'asking';
+    await sendApp(c, lockMsg(conn, 'asking'));
+    setTimeout(() => void open(), 1500);
+  }
+}
+
 ws.onmessage = async (ev) => {
   const f = JSON.parse(String(ev.data));
+  if (f.t === 'hi') {
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signer.privateKey, enc.encode('wren-relay-v2\n' + f.n)));
+    ws.send(JSON.stringify({ t: 'auth', v: 2, pub: b64(signerPub), sig: b64(sig) }));
+    return;
+  }
   if (f.t === 'ok') {
+    room = f.room;
     console.log(`PAIR ${relay}/#p=${room}.${b64(hostPub)}.${b64(secret)}`);
     return;
   }
@@ -248,9 +297,16 @@ ws.onmessage = async (ev) => {
     const salt = new Uint8Array([...unb64(m.n), ...nh]);
     const okm = new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info: enc.encode('wren-remote-v1') }, ikm, 512));
     const aes = (b: Uint8Array<ArrayBuffer>) => crypto.subtle.importKey('raw', b, 'AES-GCM', false, ['encrypt', 'decrypt']);
-    conns.set(f.c, { send: new Box(await aes(okm.slice(0, 32))), recv: new Box(await aes(okm.slice(32))), q: Promise.resolve() });
+    const conn = { send: new Box(await aes(okm.slice(0, 32))), recv: new Box(await aes(okm.slice(32))), q: Promise.resolve() as Promise<unknown>, lock: null as string | null, dev: m.dev, name: m.name ?? 'Phone' };
+    conns.set(f.c, conn);
     raw(f.c, { t: 'welcome', n: b64(nh) });
     await sendApp(f.c, { t: 'ready', host: "Vakhim's MacBook Air", version: '0.1.11', vapid: b64(hostPub), device: { id: m.dev, name: m.name ?? '' }, push_kinds: [] });
+    if (LOCK) {
+      // A new phone types the code first; a paired one uses Face ID.
+      conn.lock = m.mac ? 'code' : LOCK === 'face' ? 'unlock' : 'code';
+      await sendApp(f.c, lockMsg(conn, conn.lock));
+      return;
+    }
     await sendApp(f.c, app());
     return;
   }

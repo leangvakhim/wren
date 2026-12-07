@@ -347,9 +347,15 @@
 
 <dialog class="upd" bind:this={askDlg} aria-labelledby="ask-title" oncancel={(e) => e.preventDefault()}>
   {#if ask}
-    <h2 id="ask-title">Allow "{ask.name}" to use Wren?</h2>
-    <p>A phone just scanned your pairing code. Once allowed, it can do everything you can do here: send messages, start tasks, answer approvals, even with Full access.</p>
-    <p class="muted">Only allow it if it's your phone and you just scanned the code.</p>
+    {#if ask.unlock}
+      <h2 id="ask-title">Let "{ask.name}" in without Face ID?</h2>
+      <p>The phone couldn't use Face ID / fingerprint{remote.view?.totp ? ' or the authenticator code' : ''} and asks you instead. Once allowed, it can use Wren as usual (and set up Face ID again if it needs to).</p>
+      <p class="muted">Only allow it if you have that phone in your hand right now.</p>
+    {:else}
+      <h2 id="ask-title">Allow "{ask.name}" to use Wren?</h2>
+      <p>A phone just scanned your pairing code. Once allowed, it can do everything you can do here: send messages, start tasks, answer approvals, even with Full access.</p>
+      <p class="muted">Only allow it if it's your phone and you just scanned the code.{remote.view?.totp ? ' The phone will also ask for your authenticator code.' : ''}</p>
+    {/if}
     <div class="row">
       <button class="primary" onclick={() => answerPhone(ask.conn, true)}>Allow</button>
       <button class="ghost" onclick={() => answerPhone(ask.conn, false)}>Don't allow</button>

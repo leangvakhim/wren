@@ -248,12 +248,20 @@
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
     </button>
     <div class="who">
-      <b class="ellipsis">{meta.title || 'New conversation'}</b>
-      <small class="ellipsis">{label}{meta.modelLabel ? ` · ${meta.modelLabel}` : ''} · {folderOf(meta.cwd) || 'no folder'}</small>
+      <b title={meta.title || 'New conversation'}>{meta.title || 'New conversation'}</b>
+      <small>{label}{meta.modelLabel ? ` · ${meta.modelLabel}` : ''} · {folderOf(meta.cwd) || 'no folder'}</small>
     </div>
     {#if meta.busy}
-      <button class="ghost" class:on={meta.paused} onclick={() => act({ op: 'pause', slot, paused: !meta?.paused })} aria-pressed={!!meta.paused}>{meta.paused ? 'Resume' : 'Pause'}</button>
-      <button class="ghost" onclick={() => act({ op: 'stop', slot })}>Stop</button>
+      <button class="ghost icon ctl" class:on={meta.paused} onclick={() => act({ op: 'pause', slot, paused: !meta?.paused })} aria-pressed={!!meta.paused} aria-label={meta.paused ? 'Resume' : 'Pause'} title={meta.paused ? 'Resume' : 'Pause'}>
+        {#if meta.paused}
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z" /></svg>
+        {:else}
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2" /><rect x="14" y="4" width="4" height="16" rx="1.2" /></svg>
+        {/if}
+      </button>
+      <button class="ghost icon ctl" onclick={() => act({ op: 'stop', slot })} aria-label="Stop" title="Stop">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5" /></svg>
+      </button>
     {/if}
     <button class="ghost icon" onclick={() => (menu = !menu)} aria-label="More" aria-expanded={menu}>
       <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="19" cy="12" r="2" /></svg>

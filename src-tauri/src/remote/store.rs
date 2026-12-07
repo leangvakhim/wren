@@ -1,6 +1,6 @@
 //! What Wren remembers about the phone link: `<app_data>/remote.json`, readable
 //! only by this user (0600). It holds Wren's own secrets for the link (its
-//! key, its push key, the relay access key); the user chose a private file
+//! keys for the relay, the link and push, and the authenticator secret); the user chose a private file
 //! over the keychain, which would ask for the Mac password after every update
 //! of an ad-hoc signed app. The CLIs' logins are never here.
 
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::crypto::{b64, new_secret, random};
+use super::crypto::{b64, new_secret, public_raw, room_for, secret_key, unb64};
 use super::push::Subscription;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -26,19 +26,54 @@ pub struct Device {
     /// Kinds of push the phone wants ("approval", "question", "done", "problems").
     #[serde(default)]
     pub push_kinds: Vec<String>,
+    /// Paired while the authenticator code was on, and the code wasn't typed yet.
+    #[serde(default)]
+    pub needs_code: bool,
+    /// Face ID / fingerprint: the phone's passkey for the relay's site.
+    #[serde(default)]
+    pub passkey: Option<Passkey>,
 }
 
-/// The relay on Wren's website (remote.wren.leangvakhim.com). It only lets in
-/// Wren copies with an access key its owner made; others can set their own relay.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Passkey {
+    /// Credential id (base64url).
+    pub id: String,
+    /// Raw P-256 public key (base64url, 65 bytes).
+    pub key: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Totp {
+    /// The authenticator app's secret (base64url, 20 bytes).
+    pub secret: String,
+    /// The last 30-second step a code was used for (codes can't be used twice).
+    #[serde(default)]
+    pub used: u64,
+}
+
+/// The relay on Wren's website. Every Wren uses it (the address can't be
+/// changed in the app); each proves its own room with its own key.
 pub const DEFAULT_RELAY: &str = "https://remote.wren.leangvakhim.com";
+
+/// The relay this Wren uses. Debug builds can point at a test relay with
+/// WREN_RELAY_URL (e.g. http://localhost:8787).
+pub fn relay_url() -> String {
+    #[cfg(debug_assertions)]
+    if let Some(u) = std::env::var("WREN_RELAY_URL").ok().and_then(|u| check_relay(&u).ok()) {
+        return u;
+    }
+    DEFAULT_RELAY.into()
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Saved {
     pub enabled: bool,
-    /// https://… (http:// only for this computer, for testing).
+    /// Always `relay_url()` (set on load; kept in the file for reference).
     pub relay: String,
-    pub access_key: String,
-    /// Wren's room on the relay (random, 16 bytes base64url).
+    /// Wren's private key for proving its room to the relay (base64url, 32 bytes).
+    #[serde(default)]
+    pub relay_key: String,
+    /// Wren's room on the relay = `crypto::room_for(relay public key)`.
     pub room: String,
     /// Wren's private key for the link (base64url, 32 bytes).
     pub host_key: String,
@@ -46,21 +81,38 @@ pub struct Saved {
     pub vapid_key: String,
     pub keep_awake: bool,
     pub devices: Vec<Device>,
+    /// Authenticator code (optional): asked when a new phone is paired.
+    #[serde(default)]
+    pub totp: Option<Totp>,
+    /// Face ID / fingerprint on the phones (optional).
+    #[serde(default)]
+    pub passkey_lock: bool,
+    /// Phones paired before rooms came from Wren's key had to be removed; say so once.
+    #[serde(default)]
+    pub repair_note: bool,
 }
 
 impl Saved {
     fn fresh() -> Self {
+        let relay_key = new_secret();
         Self {
             enabled: false,
-            relay: DEFAULT_RELAY.into(),
-            access_key: String::new(),
-            room: b64(&random::<16>()),
+            relay: relay_url(),
+            room: room_of(&relay_key),
+            relay_key: b64(&relay_key),
             host_key: b64(&new_secret()),
             vapid_key: b64(&new_secret()),
             keep_awake: true,
             devices: vec![],
+            totp: None,
+            passkey_lock: false,
+            repair_note: false,
         }
     }
+}
+
+fn room_of(relay_key: &[u8]) -> String {
+    secret_key(relay_key).map(|k| room_for(&public_raw(&k))).unwrap_or_default()
 }
 
 pub fn path(app_data: &Path) -> PathBuf {
@@ -69,10 +121,23 @@ pub fn path(app_data: &Path) -> PathBuf {
 
 pub fn load(app_data: &Path) -> Saved {
     match fs::read_to_string(path(app_data)).ok().and_then(|s| serde_json::from_str::<Saved>(&s).ok()) {
-        Some(mut s) if !s.room.is_empty() && !s.host_key.is_empty() && !s.vapid_key.is_empty() => {
-            // Saved before there was a default relay.
-            if s.relay.trim().is_empty() {
-                s.relay = DEFAULT_RELAY.into();
+        Some(mut s) if !s.host_key.is_empty() && !s.vapid_key.is_empty() => {
+            s.relay = relay_url();
+            // Wren 0.2.x had a random room and an access key: make the room Wren's own.
+            // Phones paired with the old room can't find this one, so they pair again.
+            let key = unb64(&s.relay_key).ok().filter(|k| secret_key(k).is_ok());
+            let key = key.unwrap_or_else(|| {
+                let k = new_secret().to_vec();
+                s.relay_key = b64(&k);
+                k
+            });
+            let room = room_of(&key);
+            if s.room != room {
+                if !s.devices.is_empty() {
+                    s.repair_note = true;
+                }
+                s.devices.clear();
+                s.room = room;
             }
             s
         }
@@ -137,6 +202,7 @@ pub fn host_socket_url(relay: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::remote::crypto::random;
 
     #[test]
     fn relay_addresses() {
@@ -159,17 +225,43 @@ mod tests {
         let mut s = load(&dir);
         assert!(!s.enabled);
         assert_eq!(s.room.len(), 22);
+        assert_eq!(s.relay, relay_url());
         s.relay = "https://r.example".into();
         save(&dir, &s).unwrap();
         let again = load(&dir);
         assert_eq!(again.room, s.room);
         assert_eq!(again.host_key, s.host_key);
-        assert_eq!(again.relay, "https://r.example");
+        // The address can't be changed (an edited file is put back).
+        assert_eq!(again.relay, relay_url());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(fs::metadata(path(&dir)).unwrap().permissions().mode() & 0o777, 0o600);
         }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_old_random_room_becomes_wrens_own() {
+        let dir = std::env::temp_dir().join(format!("wren-remote-{}", b64(&random::<6>())));
+        fs::create_dir_all(&dir).unwrap();
+        // As Wren 0.2.x saved it: access key, random room, one paired phone.
+        let old = serde_json::json!({
+            "enabled": true, "relay": "https://my.relay", "access_key": "wren_x", "room": "AAAAAAAAAAAAAAAAAAAAAA",
+            "host_key": b64(&new_secret()), "vapid_key": b64(&new_secret()), "keep_awake": true,
+            "devices": [{ "id": "ph-1", "name": "Phone", "key": "k", "added_at": 1, "last_seen": 1 }]
+        });
+        fs::write(path(&dir), old.to_string()).unwrap();
+        let s = load(&dir);
+        assert!(s.enabled);
+        assert_eq!(s.relay, relay_url());
+        assert_ne!(s.room, "AAAAAAAAAAAAAAAAAAAAAA");
+        assert_eq!(s.room, room_of(&unb64(&s.relay_key).unwrap()));
+        assert!(s.devices.is_empty() && s.repair_note);
+        save(&dir, &s).unwrap();
+        let again = load(&dir);
+        assert_eq!(again.room, s.room);
+        assert!(!serde_json::to_string(&again).unwrap().contains("access_key"));
         fs::remove_dir_all(dir).ok();
     }
 }

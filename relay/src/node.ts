@@ -1,15 +1,17 @@
 /**
  * Wren relay on Node (remote.wren.leangvakhim.com, local testing, or your own
  * server). Serves the phone page from ./public and the two WebSocket endpoints:
- *   /host   one Wren (needs an access key)
+ *   /host   one Wren (proves it owns its room with its own key; no shared key)
  *   /phone  phones (?room=…); everything they send is end-to-end encrypted
  *
  * Settings (environment):
- *   WREN_RELAY_KEYS  comma-separated SHA-256 hashes of the allowed access keys
- *                    (make one with `npm run key`)
  *   PORT             default 8787
  *   HOST             default 127.0.0.1 (use 0.0.0.0 in Docker)
  *   PUBLIC_DIR       default ../public (the built phone page)
+ *   WREN_RELAY_BLOCKED  a file with blocked room ids, one per line (# comments);
+ *                    read again every minute
+ *   WREN_RELAY_CLIENT_HEADER  header with the visitor's address set by the proxy
+ *                    in front (Nginx: X-Wren-Client); default: the socket's address
  *
  * Put it behind HTTPS (e.g. Caddy): phones need HTTPS for encryption,
  * Add to Home Screen and push notifications.
@@ -25,17 +27,46 @@ const here = fileURLToPath(new URL('.', import.meta.url));
 const PUBLIC = resolve(process.env.PUBLIC_DIR ?? join(here, '..', 'public'));
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '127.0.0.1';
-const KEYS = (process.env.WREN_RELAY_KEYS ?? '')
-  .split(',')
-  .map((k) => k.trim().toLowerCase())
-  .filter((k) => /^[0-9a-f]{64}$/.test(k));
+const BLOCKED = process.env.WREN_RELAY_BLOCKED ?? '';
+const CLIENT_HEADER = (process.env.WREN_RELAY_CLIENT_HEADER ?? '').toLowerCase();
 
-if (!KEYS.length) {
-  console.error('No access keys set. Run `npm run key` and start with WREN_RELAY_KEYS=<hash>.');
-  process.exit(1);
+if (process.env.WREN_RELAY_KEYS) console.warn('WREN_RELAY_KEYS is no longer used: every Wren proves its own room with its own key.');
+
+const relay = new Relay();
+
+/** The block list: one room id per line (shown in Wren → Phone as "Wren id"). */
+let blockedText = '';
+async function readBlocked() {
+  if (!BLOCKED) return;
+  let text = '';
+  try {
+    text = await readFile(BLOCKED, 'utf8');
+  } catch {
+    text = '';
+  }
+  if (text === blockedText) return;
+  blockedText = text;
+  const rooms = text.split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
+  relay.setBlocked(rooms);
+  console.log(`Block list: ${rooms.length} room(s)`);
 }
+void readBlocked();
+setInterval(() => void readBlocked(), Number(process.env.WREN_RELAY_BLOCK_CHECK_MS) || 60_000).unref();
 
-const relay = new Relay(KEYS);
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+/** The visitor's address (for the per-address limits; never stored or logged).
+ *  '' = unknown: behind a proxy that doesn't pass it, everyone would look like
+ *  127.0.0.1 and share one limit, so the per-address limits are skipped. */
+function addressOf(req: IncomingMessage): string {
+  if (CLIENT_HEADER) {
+    const h = req.headers[CLIENT_HEADER];
+    const v = (Array.isArray(h) ? h[0] : h)?.trim();
+    return v || '';
+  }
+  const a = req.socket.remoteAddress ?? '';
+  return LOOPBACK.has(a) ? '' : a;
+}
 
 const TYPES: Record<string, string> = {
   '.txt': 'text/plain; charset=utf-8',
@@ -134,11 +165,16 @@ server.on('upgrade', (req, socket, head) => {
   }
   if (!sameSite) return socket.destroy();
   if (url.pathname !== '/host' && url.pathname !== '/phone') return socket.destroy();
+  const address = addressOf(req);
+  if (address && !relay.allowConnect(address)) {
+    socket.write('HTTP/1.1 429 Too Many Requests\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+    return socket.destroy();
+  }
   wss.handleUpgrade(req, socket, head, (ws) => {
     alive.set(ws, true);
     ws.on('pong', () => alive.set(ws, true));
     const sock = adapt(ws);
-    const h = url.pathname === '/host' ? relay.host(sock) : relay.phone(sock, url.searchParams.get('room') ?? '');
+    const h = url.pathname === '/host' ? relay.host(sock, address) : relay.phone(sock, url.searchParams.get('room') ?? '');
     if (!h) return;
     ws.on('message', (data, isBinary) => {
       if (isBinary) return ws.close(4002, 'text only');

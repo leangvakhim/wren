@@ -10,19 +10,37 @@ export interface RemoteDevice {
   added_at: number;
   last_seen: number;
   connected: boolean;
+  /** Connected, but waiting for Face ID / the code / this computer. */
+  locked: boolean;
   push: boolean;
+  /** Face ID / fingerprint set up on that phone. */
+  passkey: boolean;
 }
 
 export interface RemoteView {
   enabled: boolean;
+  /** Wren's relay (fixed). */
   relay: string;
-  has_key: boolean;
+  /** This Wren's id on the relay (what the relay's owner would block). */
+  room: string;
   keep_awake: boolean;
+  /** Authenticator code on (asked when pairing a new phone). */
+  totp: boolean;
+  /** Face ID / fingerprint on the phones. */
+  passkey_lock: boolean;
+  /** Phones paired with an older Wren have to be paired again. */
+  repair_note: boolean;
   status: 'off' | 'connecting' | 'online' | 'offline' | 'error';
   error: string | null;
   host_name: string;
   devices: RemoteDevice[];
   pairing_until: number | null;
+}
+
+export interface TotpSetup {
+  secret: string;
+  uri: string;
+  svg: string;
 }
 
 export interface PairCode {
@@ -36,13 +54,14 @@ type RemoteEvent =
   | { kind: 'connected'; conn: number; device: string; name: string }
   | { kind: 'disconnected'; conn: number }
   | { kind: 'request'; conn: number; device: string; msg: { t?: string; id?: number } & PhoneRequest }
-  | { kind: 'pair_request'; conn: number; name: string };
+  /** `unlock`: an already paired phone wants in without Face ID / code. */
+  | { kind: 'pair_request'; conn: number; name: string; unlock: boolean };
 
 export const remote = $state<{
   view: RemoteView | null;
   code: PairCode | null;
-  /** New phones waiting for "Allow" on this computer. */
-  asks: { conn: number; name: string }[];
+  /** New phones (or locked ones) waiting for "Allow" on this computer. */
+  asks: { conn: number; name: string; unlock: boolean }[];
   /** Phones connected right now. */
   phones: number;
 }>({ view: null, code: null, asks: [], phones: 0 });
@@ -420,7 +439,7 @@ function onEvent(ev: RemoteEvent) {
       onRequest(ev.conn, ev.msg);
       break;
     case 'pair_request':
-      remote.asks = [...remote.asks.filter((a) => a.conn !== ev.conn), { conn: ev.conn, name: ev.name }];
+      remote.asks = [...remote.asks.filter((a) => a.conn !== ev.conn), { conn: ev.conn, name: ev.name, unlock: ev.unlock }];
       break;
   }
 }
@@ -434,8 +453,22 @@ export async function startRemote(w: WindowRemote) {
   } catch {}
 }
 
-export async function configureRemote(enabled: boolean, relay: string, accessKey: string | null, keepAwake: boolean) {
-  remote.view = await invoke<RemoteView>('remote_configure', { enabled, relay, accessKey, keepAwake });
+export async function configureRemote(enabled: boolean, keepAwake: boolean) {
+  remote.view = await invoke<RemoteView>('remote_configure', { enabled, keepAwake });
+}
+
+export const startTotp = () => invoke<TotpSetup>('remote_totp_start');
+export async function enableTotp(code: string) {
+  remote.view = await invoke<RemoteView>('remote_totp_enable', { code });
+}
+export async function disableTotp() {
+  remote.view = await invoke<RemoteView>('remote_totp_disable');
+}
+export async function setPasskeyLock(on: boolean) {
+  remote.view = await invoke<RemoteView>('remote_set_passkey_lock', { on });
+}
+export async function resetPasskey(id: string) {
+  remote.view = await invoke<RemoteView>('remote_reset_passkey', { id });
 }
 
 export async function pairPhone() {

@@ -457,7 +457,7 @@ phone ──https──▶ remote.wren.leangvakhim.com (relay) ◀──https─
 |---|---|
 | Address | **`https://remote.wren.leangvakhim.com`** (its own grey Cloudflare record and certificate) |
 | Relay | `/opt/wren-relay/app` on **Node 24 LTS** (`/opt/node`, from nodejs.org, checksum checked), service `wren-relay` on `127.0.0.1:18787`, a throw-away system user that can't write anywhere |
-| Who can use it | Only Wren copies that have the **access key**. The server keeps it root-only in `/etc/wren-relay/access-key`. Phones need no key, but can't do anything until you pair them in Wren and click **Allow** on the Mac. |
+| Who can use it | **Every Wren, with nothing to type.** Each Wren makes its own key and proves its own room with it, so nobody can reach another person's Wren, and a phone only gets in after it's paired in that Wren and **Allow** is clicked there. Optional extra checks per user: authenticator code, Face ID / fingerprint. Limits keep one user from crowding out others (200 computers online, 8 phones each, 10 computers per network address, 60 new connections per minute per address, 2 GB per computer per day). You can block one Wren (10.8). |
 | Updates | GitHub Actions (**Actions → Relay**) tests the relay and the phone page, then uploads them with a key that can only write into `/opt/wren-relay/app`. New relay code is checked first and only then loaded. A new phone page needs no restart. |
 
 Time needed: about 20 minutes, plus pairing your phone. The website, the feedback inbox and Sitelet keep running.
@@ -500,13 +500,12 @@ It goes through five steps:
 
 1. **Packages**: all already there.
 2. **Node 24 LTS**: downloads the newest 24.x from nodejs.org, checks it against the published checksum, and unpacks it in `/opt`. Ubuntu's own Node is too old for the relay.
-3. **Relay**: copies it to `/opt/wren-relay/app`, installs its one package (`ws`), makes the **access key**, and starts the service `wren-relay`.
+3. **Relay**: copies it to `/opt/wren-relay/app`, installs its one package (`ws`), makes the block list `/etc/wren-relay/blocked` (empty), and starts the service `wren-relay`.
 4. **HTTPS and Nginx**: gets a Let's Encrypt certificate for `remote.wren.leangvakhim.com` and adds the site (port 443 on `169.58.206.89` only, next to the website, Sitelet and Tailscale).
 5. **Upload key for GitHub**: write-only into `/opt/wren-relay/app`.
 
 ✅ It ends with **`==> Done`** and prints:
 
-- **`Access key  wren_…`**: you paste this into Wren in 10.6. The script shows it again whenever you run it.
 - a **private key** between dashed lines (**`RELAY_SSH_KEY`**), printed **once**.
 - the GitHub variables **`RELAY_URL`** and **`RELAY_DEPLOY`**.
 
@@ -545,10 +544,11 @@ The phone link's new parts (Changes, Files, Previews, the relay address) are in 
 npm run tauri dev
 ```
 
-1. **Phone** (top bar). The relay address is already `https://remote.wren.leangvakhim.com`. Paste the **access key** from 10.3, then **Turn on**. ✅ The status turns green (**Online**).
+1. **Phone** (top bar) → **Turn on**. The relay address is fixed (`remote.wren.leangvakhim.com`) and there's no key to paste. ✅ The status turns green (**Online**).
+   Optional, under **Extra checks**: **Authenticator code** (Set up… → scan the QR code with Google/Microsoft Authenticator → type its code) and **Face ID / fingerprint on the phone**.
 2. **iPhone, if you want notifications**: open <https://remote.wren.leangvakhim.com> in Safari → Share → **Add to Home Screen**, then open **Wren** from the Home Screen. An iPhone keeps Home Screen apps separate from Safari, so pair from where you'll use it. Android/Chrome: just open the link.
 3. On the Mac: **Show pairing code**. On the phone: scan it with the camera (or **paste the pairing link**: Mac → **Copy link**, send it to yourself).
-4. Give the phone a name → **Pair**. On the Mac, click **Allow**. ✅ The phone shows the open panes.
+4. Give the phone a name → **Pair**. On the Mac, click **Allow**. If you turned the extra checks on, the phone then asks for the authenticator code and sets up Face ID. ✅ The phone shows the open panes.
 5. Try it: send a message to a pane; open **Changes**, **Files** and **Previews** in a pane; answer an approval; in the phone's **Settings**, turn **Notifications** on.
 
 ### 10.7 While you're away
@@ -563,7 +563,10 @@ Wren on the Mac must be running and awake. The phone talks to it, not to the AI 
 ### 10.8 Everyday
 
 - **Updates**: pushing changes to the relay or the phone page updates the server by itself (**Actions → Relay**). A phone reloads the new page the next time it opens it.
-- **New access key** (e.g. a laptop was lost): 🖥️ `sudo bash website/deploy/setup-relay.sh --new-access-key remote.wren.leangvakhim.com YOUR_EMAIL`, then paste the new key in Wren → Phone on each of your Macs. Old keys stop working at once.
+- **After updating from a relay that used an access key**: run the setup command (10.3) once more. It removes the old key, adds the block list, and makes Nginx pass each visitor's address so the per-address limits work (until then they're simply off).
+- **Friends and family**: they install Wren and click **Phone → Turn on** on their own computer, then pair their own phone. Nothing to give them; they can't see your Wren and you can't see theirs.
+- **Block a Wren** (someone misuses the relay): ask for its **Wren id** (Wren → Phone) or find it in `sudo journalctl -u wren-relay`, then 🖥️ `echo THE_ID | sudo tee -a /etc/wren-relay/blocked`. Within a minute that Wren is disconnected and refused. Delete the line to unblock.
+- **A laptop was lost**: on another computer nothing is needed; on the lost Wren's phones use **Unpair**. If Face ID / the authenticator code was on, a stranger with the laptop's phone still can't get in.
 - **Remove a phone**: Wren → Phone → paired phones → **Remove**.
 - **Node security updates**: 🖥️ the same setup command with `--update-node` (installs the newest 24.x).
 - **Status**: 🖥️ `sudo systemctl status wren-relay`, `sudo journalctl -u wren-relay -n 30 --no-pager`. The relay logs no messages (it can't read them anyway).
@@ -617,7 +620,9 @@ Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in C
 | Wren: **"The feedback server … isn't answering"** | 🖥️ `sudo systemctl status wren-feedback`, then `sudo systemctl restart wren-feedback`. Messages already received are safe in the spool. |
 | Actions: `Set FEEDBACK_SSH_KEY …` | A secret or variable from 9.5 is missing. |
 | Actions: **Check the feedback receiver** fails after an upload | The new receiver didn't start. 🖥️ `sudo journalctl -u wren-feedback-update -u wren-feedback -n 30 --no-pager`. |
-| Wren → Phone: **"access key not accepted"** | The key in Wren isn't the one on the server. 🖥️ Run `setup-relay.sh` again (same command, it shows the key) and paste it. |
+| Wren → Phone: **"The relay didn't accept this Wren's key"** | The relay runs older code than Wren. **Actions → Relay → Run workflow** (or run `setup-relay.sh` again). |
+| Wren → Phone: **"This computer was blocked on the phone relay"** | Its Wren id is in `/etc/wren-relay/blocked`. Remove the line if that was a mistake. |
+| Wren → Phone: **"used its phone-link data for today"** | That Wren sent more than 2 GB through the relay today; it works again after midnight UTC. |
 | Wren → Phone stays **Connecting…** | 🖥️ `sudo systemctl status wren-relay`. From the Mac: `curl -s https://remote.wren.leangvakhim.com/healthz`. |
 | Phone: **"… is asleep or Wren is closed"** | Wren isn't running, isn't connected (Wren → Phone shows the status), or the Mac is asleep (Part 10.7). |
 | Phone: the page doesn't load or has no padlock | The `remote.wren` record must be **grey** (Part 10.1). |

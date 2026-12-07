@@ -114,6 +114,28 @@ export interface PhoneReady {
   push_kinds: string[];
 }
 
+/** The phone must unlock first (src-tauri/src/remote/mod.rs, `Lock`). */
+export interface PhoneLock {
+  t: 'lock';
+  /** code = type the authenticator code; register = set up Face ID; unlock = use Face ID;
+   *  ask = may ask the person at the computer; asking = they were asked. */
+  need: 'code' | 'register' | 'unlock' | 'ask' | 'asking';
+  /** The authenticator code works too. */
+  code: boolean;
+  challenge: string;
+  cred: string | null;
+  rp: string;
+  origin: string;
+  user: string;
+  name: string;
+  host: string;
+  error: string | null;
+}
+
+export interface PhoneUnlocked {
+  t: 'unlocked';
+}
+
 export interface PhoneRes {
   t: 'res';
   id: number;
@@ -126,7 +148,7 @@ export interface PhoneRes {
   chunk?: string;
 }
 
-export type FromWren = PhoneApp | PhonePane | PhoneReady | PhoneRes;
+export type FromWren = PhoneApp | PhonePane | PhoneReady | PhoneRes | PhoneLock | PhoneUnlocked;
 
 /** Changes the phone can make to a pane. */
 export interface PanePatch {

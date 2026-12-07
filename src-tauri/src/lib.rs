@@ -808,8 +808,33 @@ fn remote_attach(remote: State<'_, remote::Remote>, on_event: Channel<remote::Re
 }
 
 #[tauri::command]
-fn remote_configure(remote: State<'_, remote::Remote>, enabled: bool, relay: String, access_key: Option<String>, keep_awake: bool) -> Result<remote::RemoteView, String> {
-    remote.configure(enabled, relay, access_key, keep_awake)
+fn remote_configure(remote: State<'_, remote::Remote>, enabled: bool, keep_awake: bool) -> Result<remote::RemoteView, String> {
+    remote.configure(enabled, keep_awake)
+}
+
+#[tauri::command]
+fn remote_totp_start(remote: State<'_, remote::Remote>) -> Result<remote::TotpSetup, String> {
+    remote.totp_start()
+}
+
+#[tauri::command]
+fn remote_totp_enable(remote: State<'_, remote::Remote>, code: String) -> Result<remote::RemoteView, String> {
+    remote.totp_enable(&code)
+}
+
+#[tauri::command]
+fn remote_totp_disable(remote: State<'_, remote::Remote>) -> remote::RemoteView {
+    remote.totp_disable()
+}
+
+#[tauri::command]
+fn remote_set_passkey_lock(remote: State<'_, remote::Remote>, on: bool) -> remote::RemoteView {
+    remote.set_passkey_lock(on)
+}
+
+#[tauri::command]
+fn remote_reset_passkey(remote: State<'_, remote::Remote>, id: String) -> remote::RemoteView {
+    remote.reset_passkey(&id)
 }
 
 #[tauri::command]
@@ -972,6 +997,11 @@ pub fn run() {
             reset_wren,
             remote_attach,
             remote_configure,
+            remote_totp_start,
+            remote_totp_enable,
+            remote_totp_disable,
+            remote_set_passkey_lock,
+            remote_reset_passkey,
             remote_pair,
             remote_cancel_pair,
             remote_confirm,

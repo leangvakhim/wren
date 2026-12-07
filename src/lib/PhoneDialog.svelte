@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
-  import { cancelPairing, configureRemote, pairPhone, remote, removePhone, renamePhone } from './remote.svelte';
+  import { cancelPairing, configureRemote, disableTotp, enableTotp, pairPhone, remote, removePhone, renamePhone, resetPasskey, setPasskeyLock, startTotp, type TotpSetup } from './remote.svelte';
   import { copyText } from './markdown';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
@@ -16,29 +16,66 @@
   });
 
   const view = $derived(remote.view);
-  let relay = $state('');
-  let key = $state('');
   let keepAwake = $state(true);
   let saving = $state(false);
   let error = $state<string | null>(null);
 
   function loadForm() {
-    relay = view?.relay ?? '';
-    key = '';
     keepAwake = view?.keep_awake ?? true;
     error = null;
+    totpSetup = null;
+    totpCode = '';
+    totpError = null;
   }
 
   async function save(enabled: boolean) {
     saving = true;
     error = null;
     try {
-      await configureRemote(enabled, relay, key.trim() ? key.trim() : null, keepAwake);
-      key = '';
+      await configureRemote(enabled, keepAwake);
     } catch (e) {
       error = String(e);
     } finally {
       saving = false;
+    }
+  }
+
+  let idCopied = $state(false);
+  async function copyId() {
+    if (view && (await copyText(view.room))) {
+      idCopied = true;
+      setTimeout(() => (idCopied = false), 2000);
+    }
+  }
+
+  // ---- extra checks ----
+  let totpSetup = $state<TotpSetup | null>(null);
+  let totpCode = $state('');
+  let totpError = $state<string | null>(null);
+  let totpBusy = $state(false);
+  let totpOff = $state(false);
+
+  async function beginTotp() {
+    totpError = null;
+    totpCode = '';
+    try {
+      totpSetup = await startTotp();
+    } catch (e) {
+      totpError = String(e);
+    }
+  }
+
+  async function finishTotp() {
+    totpBusy = true;
+    totpError = null;
+    try {
+      await enableTotp(totpCode);
+      totpSetup = null;
+      totpCode = '';
+    } catch (e) {
+      totpError = String(e);
+    } finally {
+      totpBusy = false;
     }
   }
 
@@ -117,14 +154,15 @@
         {#if view.error}<span class="err">{view.error}</span>{/if}
       </div>
 
-      <label class="field">
-        <span>Relay address</span>
-        <input type="url" bind:value={relay} placeholder="https://remote.wren.leangvakhim.com" spellcheck="false" autocomplete="off" />
-      </label>
-      <label class="field">
-        <span>Access key {#if view.has_key}<small>(saved; type a new one to replace it)</small>{/if}</span>
-        <input type="password" bind:value={key} placeholder={view.has_key ? '••••••••••••' : 'wren_…'} spellcheck="false" autocomplete="off" />
-      </label>
+      <dl class="facts">
+        <dt>Relay</dt>
+        <dd><span class="ro" title="Wren's phone relay. It can't be changed.">{view.relay.replace(/^https?:\/\//, '')}</span></dd>
+        <dt>Wren id</dt>
+        <dd>
+          <code class="ro id">{view.room}</code>
+          <button class="ghost small" onclick={copyId}>{idCopied ? '✓ Copied' : 'Copy'}</button>
+        </dd>
+      </dl>
       <label class="check">
         <input type="checkbox" bind:checked={keepAwake} />
         <span>Keep this computer awake while the phone link is on <small>(closing a laptop's lid still makes it sleep)</small></span>
@@ -139,10 +177,70 @@
       </div>
       {#if error}<p class="err" role="alert">{error}</p>{/if}
       <p class="note">
-        The relay only lets in Wren copies that have its access key. For the relay on Wren's website, the key is
-        printed by <code>setup-relay.sh</code> on the server (website/deploy.md, Part 10). Running your own relay?
-        Change the address and make a key with <code>npm run key</code> in Wren's <code>relay</code> folder.
+        Nothing to set up: this Wren has its own key and its own place on the relay, so other people's Wren and phones
+        can't reach it, and only phones you pair here get in. The relay can't read anything. The Wren id is only needed if
+        you ever have to ask the relay's owner about this computer.
       </p>
+      {#if view.repair_note}
+        <p class="note warn">Phones paired with an older version of Wren have to be paired again: show the pairing code and scan it.</p>
+      {/if}
+    </section>
+
+    <section>
+      <h3>Extra checks <small>(optional)</small></h3>
+      <div class="check2">
+        <div class="ctext">
+          <b>Authenticator code</b>
+          <small>A new phone must also type the 6-digit code from Google Authenticator, Microsoft Authenticator or a similar app. It's also the fallback for Face ID.</small>
+        </div>
+        {#if view.totp}
+          {#if totpOff}
+            <button class="danger solid" onclick={async () => { await disableTotp(); totpOff = false; }}>Turn off</button>
+            <button class="ghost" onclick={() => (totpOff = false)}>Keep</button>
+          {:else}
+            <span class="on">✓ On</span>
+            <button class="ghost" onclick={() => (totpOff = true)}>Turn off…</button>
+          {/if}
+        {:else if !totpSetup}
+          <button class="ghost" onclick={beginTotp}>Set up…</button>
+        {/if}
+      </div>
+      {#if totpSetup && !view.totp}
+        <div class="qr totp">
+          <div class="code small" aria-label="QR code for your authenticator app">{@html totpSetup.svg}</div>
+          <div class="steps">
+            <ol>
+              <li>In your authenticator app, add an account and scan this code.</li>
+              <li>Or type this key: <code class="secret">{totpSetup.secret}</code></li>
+              <li>Type the 6-digit code the app shows:</li>
+            </ol>
+            <div class="row">
+              <input
+                class="otp"
+                bind:value={totpCode}
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="7"
+                placeholder="123456"
+                aria-label="6-digit code"
+                onkeydown={(e) => e.key === 'Enter' && finishTotp()}
+              />
+              <button class="primary" disabled={totpBusy || totpCode.replace(/\s/g, '').length !== 6} onclick={finishTotp}>Turn on</button>
+              <button class="ghost" onclick={() => (totpSetup = null)}>Cancel</button>
+            </div>
+            {#if totpError}<p class="err" role="alert">{totpError}</p>{/if}
+            <p class="note">Keep the app: without it, new phones can only be added after you turn this off here.</p>
+          </div>
+        </div>
+      {:else if totpError}<p class="err" role="alert">{totpError}</p>{/if}
+
+      <label class="check2">
+        <span class="ctext">
+          <b>Face ID / fingerprint on the phone</b>
+          <small>Wren on the phone asks for Face ID, fingerprint or the phone's code when it opens and after 5 minutes away. Each phone sets it up once{view.totp ? '; the authenticator code works when Face ID doesn\'t' : '; if it fails, the phone can ask you here'}.</small>
+        </span>
+        <input type="checkbox" class="switch" checked={view.passkey_lock} onchange={(e) => setPasskeyLock((e.currentTarget as HTMLInputElement).checked)} />
+      </label>
     </section>
 
     {#if view.enabled}
@@ -195,13 +293,16 @@
               {:else}
                 <span class="dname">
                   <b>{d.name}</b>
-                  <small>{d.connected ? '● connected' : seen(d.last_seen)}{d.push ? ' · notifications on' : ''}</small>
+                  <small>{d.locked ? '● connected, locked' : d.connected ? '● connected' : seen(d.last_seen)}{d.push ? ' · notifications on' : ''}{view.passkey_lock ? (d.passkey ? ' · Face ID set up' : ' · Face ID not set up yet') : ''}</small>
                 </span>
                 {#if removing === d.id}
                   <span class="confirm">Remove? It can't reach Wren any more.</span>
                   <button class="danger solid" onclick={() => { removePhone(d.id); removing = null; }}>Remove</button>
                   <button class="ghost" onclick={() => (removing = null)}>Keep</button>
                 {:else}
+                  {#if view.passkey_lock && d.passkey}
+                    <button class="ghost" title="Forget this phone's passkey; it sets up a new one next time" onclick={() => resetPasskey(d.id)}>Reset Face ID</button>
+                  {/if}
                   <button class="ghost" onclick={() => { renaming = d.id; newName = d.name; }}>Rename</button>
                   <button class="ghost" onclick={() => (removing = d.id)}>Remove</button>
                 {/if}
@@ -235,9 +336,25 @@
   .dot.online { background: var(--ok); }
   .dot.connecting { background: var(--status-warning); }
   .dot.offline, .dot.error { background: var(--status-critical); }
-  .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; margin-top: 8px; }
-  .field small { color: var(--muted); font-weight: normal; }
-  .field input, .rename {
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; align-items: center; font-size: 13px; margin: 0; }
+  .facts dt { color: var(--muted); }
+  .facts dd { margin: 0; display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .ro { background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; user-select: all; overflow-wrap: anywhere; }
+  .ro.id { font-size: 12px; }
+  .ghost.small { padding: 2px 8px; font-size: 12px; }
+  h3 small { color: var(--muted); font-weight: normal; }
+  .note.warn { color: var(--text); background: var(--warn-bg); border-radius: 8px; padding: 6px 8px; }
+  .check2 { display: flex; gap: 10px; align-items: center; padding: 8px 0; font-size: 13px; }
+  .check2 + .check2 { border-top: 1px solid var(--border); }
+  .ctext { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+  .ctext small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .on { color: var(--ok); font-size: 13px; }
+  .totp { margin: 4px 0 10px; }
+  .code.small :global(svg) { width: 168px; height: 168px; }
+  .secret { user-select: all; overflow-wrap: anywhere; }
+  .otp { width: 9ch; font-family: var(--mono); letter-spacing: 0.1em; }
+  .switch { width: 18px; height: 18px; accent-color: var(--accent-fill); }
+  .rename, .otp {
     font: inherit; color: var(--text); background: var(--surface-2);
     border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
   }

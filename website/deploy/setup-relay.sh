@@ -8,14 +8,15 @@
 # It:
 #   1. checks the packages (nginx, certbot, rsync, curl, xz);
 #   2. installs Node 24 LTS from nodejs.org into /opt/node (checksum checked);
-#   3. installs the relay in /opt/wren-relay/app with an access key for your
-#      Wren copies, as the locked-down service 'wren-relay' on 127.0.0.1:18787;
+#   3. installs the relay in /opt/wren-relay/app as the locked-down service
+#      'wren-relay' on 127.0.0.1:18787 (no access key: every Wren proves its
+#      own room with its own key; /etc/wren-relay/blocked lists blocked ones);
 #   4. gets a certificate and adds the Nginx site (port 443 on the public IP);
 #   5. makes an SSH key for GitHub Actions that can ONLY upload new versions
 #      into /opt/wren-relay/app.
 #
-# Safe to run again (e.g. to update Node: --update-node). It keeps the access
-# key and the upload key unless you add --new-access-key / --new-key.
+# Safe to run again (e.g. to update Node: --update-node). It keeps the upload
+# key and the block list unless you add --new-key.
 #
 # --cloudflare-proxy  the Cloudflare record is orange (proxied)
 # --port N            run the relay on 127.0.0.1:N instead of 18787 (when that port
@@ -32,7 +33,6 @@ NODE_MAJOR=24
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RELAY_SRC="$SRC/../../relay"
 NEW_KEY=0
-NEW_ACCESS=0
 UPDATE_NODE=0
 PROXIED=0
 POS=()
@@ -48,7 +48,7 @@ done
 for a in "${ARGS[@]}"; do
   case "$a" in
     --new-key) NEW_KEY=1 ;;
-    --new-access-key) NEW_ACCESS=1 ;;
+    --new-access-key) die "There is no access key any more: every Wren proves its own room with its own key." ;;
     --update-node) UPDATE_NODE=1 ;;
     --cloudflare-proxy) PROXIED=1 ;;
     --port=*) PORT="${a#--port=}" ;;
@@ -143,21 +143,18 @@ runuser -u "$DEPLOY_USER" -- env PATH="/opt/node/bin:/usr/bin:/bin" HOME="$(gete
 
 # The check that runs before uploaded code is loaded: root-owned, outside the upload folder.
 install -m 644 -o root -g root "$RELAY_SRC/scripts/check.mjs" "$(dirname "$APP")/check.mjs"
-install -d -m 700 -o root -g root "$ENV_DIR"
-ACCESS_KEY=""
-NEW_ACCESS_MADE=0
-if [ -s "$ENV_DIR/access-key" ] && [ "$NEW_ACCESS" -eq 0 ]; then
-  ACCESS_KEY="$(cat "$ENV_DIR/access-key")"
-else
-  ACCESS_KEY="wren_$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=\n')"
-  NEW_ACCESS_MADE=1
-fi
-HASH="$(printf '%s' "$ACCESS_KEY" | sha256sum | cut -d' ' -f1)"
+# 755: the relay (a throw-away user) reads the block list; the env file stays root-only.
+install -d -m 755 -o root -g root "$ENV_DIR"
+rm -f "$ENV_DIR/access-key"            # from before rooms came from each Wren's own key
 umask 077
-printf '%s\n' "$ACCESS_KEY" > "$ENV_DIR/access-key"
-printf 'WREN_RELAY_KEYS=%s\nPORT=%s\n' "$HASH" "$PORT" > "$ENV_DIR/env"
+printf 'PORT=%s\nWREN_RELAY_BLOCKED=%s\nWREN_RELAY_CLIENT_HEADER=X-Wren-Client\n' "$PORT" "$ENV_DIR/blocked" > "$ENV_DIR/env"
 umask 022
-chmod 600 "$ENV_DIR/access-key" "$ENV_DIR/env"
+chmod 600 "$ENV_DIR/env"
+if [ ! -f "$ENV_DIR/blocked" ]; then
+  printf '# Wren ids (Wren → Phone → Wren id) that may not use this relay, one per line.\n# The relay reads this file again every minute.\n' > "$ENV_DIR/blocked"
+fi
+chown root:root "$ENV_DIR/blocked"
+chmod 644 "$ENV_DIR/blocked"
 
 for f in wren-relay.service wren-relay-update.path wren-relay-update.service wren-relay-restart.service; do
   install -m 644 -o root -g root "$SRC/systemd/$f" "/etc/systemd/system/$f"
@@ -182,8 +179,7 @@ if ! curl -fsS --max-time 2 "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; th
   journalctl -u wren-relay -n 25 --no-pager -o cat 2>/dev/null | sed 's/^/      /' || true
   die "The relay didn't start (its messages are above). Send them to Claude, or look again with:  sudo journalctl -u wren-relay -n 30 --no-pager"
 fi
-if [ "$NEW_ACCESS_MADE" -eq 1 ]; then ok "Running on 127.0.0.1:$PORT with a NEW access key (shown at the end)"
-else ok "Running on 127.0.0.1:$PORT (access key unchanged)"; fi
+ok "Running on 127.0.0.1:$PORT (open to every Wren; block list: $ENV_DIR/blocked)"
 
 # ---------------------------------------------------------------------------
 say "4/5  HTTPS and Nginx for $DOMAIN"
@@ -212,7 +208,10 @@ else
 fi
 BACKUP=""
 if [ -f "$SITE" ]; then BACKUP="$(mktemp)"; cp "$SITE" "$BACKUP"; fi
-sed -e "s/DOMAIN/$DOMAIN/g" -e "s/PUBLIC_IP/$PUBLIC_IP/g" -e "s/RELAY_PORT/$PORT/g" "$SRC/nginx/wren-relay.conf" > "$SITE"
+# The visitor's address for the relay's per-address limits (Cloudflare's header when proxied).
+# shellcheck disable=SC2016  # Nginx variables, not shell ones
+if [ "$PROXIED" -eq 1 ]; then CLIENT_VAR='$http_cf_connecting_ip'; else CLIENT_VAR='$remote_addr'; fi
+sed -e "s/DOMAIN/$DOMAIN/g" -e "s/PUBLIC_IP/$PUBLIC_IP/g" -e "s/RELAY_PORT/$PORT/g" -e "s/CLIENT_ADDR/$CLIENT_VAR/g" "$SRC/nginx/wren-relay.conf" > "$SITE"
 ln -sf "$SITE" /etc/nginx/sites-enabled/wren-relay
 if ! nginx -t -q; then
   if [ -n "$BACKUP" ]; then cp "$BACKUP" "$SITE"; else rm -f "$SITE" /etc/nginx/sites-enabled/wren-relay; fi
@@ -261,9 +260,8 @@ chown "$DEPLOY_USER:$DEPLOY_USER" "$AUTH"
 chmod 600 "$AUTH"
 
 say "Done"
-echo "In Wren on your Mac: Phone (top bar) → Relay address  https://$DOMAIN"
-echo "                                       Access key     $ACCESS_KEY"
-echo "(The key is kept on this server in $ENV_DIR/access-key, root only; this script shows it again any time.)"
+echo "Every Wren (yours and other people's) uses https://$DOMAIN by itself: Phone (top bar) → Turn on."
+echo "To block one: add its Wren id (Wren → Phone) as a line in $ENV_DIR/blocked; the relay reads it within a minute."
 echo
 echo "On GitHub (deploy.md Part 10.5): https://github.com/leangvakhim/wren → Settings → Secrets and variables → Actions"
 echo "Secrets tab:"

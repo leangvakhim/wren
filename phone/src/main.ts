@@ -2,11 +2,9 @@ import { mount } from 'svelte';
 import '../../src/app.css';
 import './phone.css';
 import App from './App.svelte';
+import { watchSystemTheme } from './theme';
 
-// Light / dark follows the phone.
-const dark = matchMedia('(prefers-color-scheme: dark)');
-const theme = () => (document.documentElement.dataset.theme = dark.matches ? 'dark' : 'light');
-theme();
-dark.addEventListener('change', theme);
+// Light / dark: the phone's own setting unless chosen in Settings → Appearance.
+watchSystemTheme();
 
 mount(App, { target: document.getElementById('app')! });

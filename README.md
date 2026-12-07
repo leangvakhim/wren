@@ -330,11 +330,17 @@ Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inb
   (with photos or files), press Stop, start a new task (AI, account, model,
   permission, folder) and open saved chats. Push notifications reach the phone
   when a pane needs you or finishes.
-  - It needs a small relay on a server of yours (`relay/`, see
-    [relay/README.md](relay/README.md)) and its access key. Everything between
-    Wren and the phone is end-to-end encrypted; the relay can't read it.
+  - Nothing to set up: **Turn on** uses Wren's relay (remote.wren.leangvakhim.com,
+    fixed). Each Wren proves its own place there with its own key, so every
+    person reaches only their own computer. Everything between Wren and the
+    phone is end-to-end encrypted; the relay can't read it.
+  - Optional extra checks: an **authenticator code** (Google / Microsoft
+    Authenticator) when a new phone is paired, and **Face ID / fingerprint** on
+    the phone when it opens and after 5 minutes away. Wren on the computer
+    checks both.
   - **Show pairing code**, scan it with the phone's camera, tap **Pair**, then
     **Allow** the phone in Wren. Each phone can be renamed or removed later.
+  - The phone's **Settings → Appearance**: System, Light or Dark.
   - iPhone: for notifications, add the page to the Home Screen first
     (Share → Add to Home Screen), open it from there, and pair it with
     **Copy link** in Wren (an iPhone keeps Home Screen apps apart from Safari).
@@ -353,8 +359,8 @@ Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inb
   message, the files you add, an optional email and (unless unticked) the Wren,
   system and CLI versions.
 - The phone link (off by default) goes through a relay: Wren's own at
-  remote.wren.leangvakhim.com (only Wren copies with its access key), or one you
-  run. Messages are end-to-end encrypted between Wren and your phone; the relay
+  remote.wren.leangvakhim.com. Each Wren has its own key and place there, so no
+  one else's Wren or phone can reach yours. Messages are end-to-end encrypted between Wren and your phone; the relay
   only passes them along and stores nothing. Push notifications are encrypted
   for your phone's browser too. On the phone, the pane's project folder can be
   read (Changes, Files, Previews), never written, without hidden or key files.

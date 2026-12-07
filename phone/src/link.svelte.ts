@@ -1,6 +1,6 @@
 import { b64, connect, newDeviceKey, parsePairFragment, random, unb64, type PairInfo } from './protocol';
 import { forgetPairing, loadPairing, savePairing, type Pairing } from './store';
-import type { FromWren, PhoneApp, PhoneMsg, PhonePaneMeta, PhoneRequest, Uploaded } from '../../src/lib/remoteTypes';
+import type { FromWren, PhoneApp, PhoneLock, PhoneMsg, PhonePaneMeta, PhoneRequest, Uploaded } from '../../src/lib/remoteTypes';
 
 export type Stage =
   | 'loading'
@@ -35,7 +35,9 @@ export const link = $state<{
   everReady: boolean;
   /** When Wren on the computer was last heard from (ms; 0 = never), kept on this phone. */
   lastSeen: number;
-}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false, lastSeen: readLastSeen() });
+  /** Wren wants Face ID / the authenticator code / the computer's OK first. */
+  lock: PhoneLock | null;
+}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false, lastSeen: readLastSeen(), lock: null });
 
 const LAST_SEEN = 'wren.lastSeen';
 function readLastSeen(): number {
@@ -134,6 +136,7 @@ export async function unpair() {
   link.app = null;
   link.panes = {};
   link.everReady = false;
+  link.lock = null;
 }
 
 /** Keep a connection to Wren, reconnecting after drops (also when the page comes back). */
@@ -168,6 +171,7 @@ async function loop(secret?: string) {
     }
     waiting.clear();
     partial.clear();
+    link.lock = null;
     if (denied) {
       // Refused, removed on the computer, or an old QR code: start over.
       running = false;
@@ -202,7 +206,19 @@ async function onMessage(raw: Record<string, unknown>) {
   const m = raw as unknown as FromWren;
   seen();
   switch (m.t) {
+    case 'lock':
+      link.lock = m;
+      // Nothing of the chats stays on this page while it's locked.
+      link.app = null;
+      link.panes = {};
+      break;
+    case 'unlocked':
+      link.lock = null;
+      sendVisible();
+      request({ op: 'watch', slot: watching }).catch(() => {});
+      break;
     case 'ready':
+      link.lock = null;
       link.host = m.host;
       link.version = m.version;
       link.vapid = m.vapid;

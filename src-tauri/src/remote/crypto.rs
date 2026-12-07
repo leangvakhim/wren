@@ -74,6 +74,23 @@ pub fn ecdh(secret: &SecretKey, peer: &PublicKey) -> [u8; 32] {
     out
 }
 
+/// What Wren signs to prove to the relay that it owns its room
+/// (relay/src/core.ts: AUTH_LABEL + the relay's random challenge).
+pub const RELAY_LABEL: &str = "wren-relay-v2\n";
+
+/// Wren's room on the relay: the first 16 bytes of SHA-256(its relay public key).
+pub fn room_for(relay_pub: &[u8]) -> String {
+    use sha2::Digest;
+    b64(&Sha256::digest(relay_pub)[..16])
+}
+
+/// The answer to the relay's challenge: ECDSA P-256 / SHA-256, r ‖ s (64 bytes).
+pub fn relay_proof(relay_key: &SecretKey, nonce: &str) -> String {
+    use p256::ecdsa::signature::Signer;
+    let sig: p256::ecdsa::Signature = p256::ecdsa::SigningKey::from(relay_key).sign(format!("{RELAY_LABEL}{nonce}").as_bytes());
+    b64(&sig.to_bytes())
+}
+
 #[cfg(test)]
 pub fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
     let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("HMAC takes any key length");

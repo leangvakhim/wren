@@ -5,7 +5,8 @@
 #   Nginx serves https://remote.wren.leangvakhim.com from it.
 # - Runs as a throw-away system user (DynamicUser) that can't write anywhere.
 # - It only passes end-to-end encrypted messages along and stores nothing.
-# - The access key hashes and the port come from /etc/wren-relay/env (root only, read by systemd).
+# - The port and settings come from /etc/wren-relay/env (root only, read by systemd).
+# - It reads /etc/wren-relay/blocked (Wren ids the owner blocked) every minute.
 [Unit]
 Description=Wren phone relay
 After=network-online.target

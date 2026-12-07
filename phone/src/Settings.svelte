@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isIOS, link, pushSupported, setPush, standalone, unpair } from './link.svelte';
+  import { setThemePref, themePref, type ThemePref } from './theme';
 
   let { onback, onfeedback }: { onback: () => void; onfeedback: () => void } = $props();
 
@@ -32,6 +33,17 @@
   }
 
   const needsHomeScreen = $derived(isIOS() && !standalone());
+
+  let theme = $state<ThemePref>(themePref());
+  const THEMES: { key: ThemePref; label: string }[] = [
+    { key: 'system', label: 'System' },
+    { key: 'light', label: 'Light' },
+    { key: 'dark', label: 'Dark' },
+  ];
+  function pickTheme(t: ThemePref) {
+    theme = t;
+    setThemePref(t);
+  }
 </script>
 
 <header class="top chat">
@@ -42,6 +54,17 @@
 </header>
 
 <div class="pad">
+  <h3 id="appearance">Appearance</h3>
+  <div class="seg3" role="radiogroup" aria-labelledby="appearance">
+    {#each THEMES as t (t.key)}
+      <button role="radio" aria-checked={theme === t.key} class:on={theme === t.key} onclick={() => pickTheme(t.key)}>
+        <span class={`swatch ${t.key}`} aria-hidden="true"></span>
+        {t.label}
+      </button>
+    {/each}
+  </div>
+  <p class="muted small">{theme === 'system' ? "Follows this phone's light / dark setting." : 'Only on this phone.'}</p>
+
   <h3>Notifications on this phone</h3>
   {#if needsHomeScreen}
     <p class="tip">On iPhone, notifications only work in the Home Screen app. Tap Share → <b>Add to Home Screen</b>, open Wren from there, and pair it (Wren → Phone → Copy link, then paste it).</p>
@@ -79,3 +102,14 @@
     <button class="ghost" onclick={() => (confirmForget = true)}>Unpair this phone…</button>
   {/if}
 </div>
+
+<style>
+  .seg3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; background: var(--surface-2); border-radius: 12px; }
+  .seg3 button { border: 0; background: transparent; border-radius: 9px; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 14px; }
+  .seg3 button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+  .swatch { width: 30px; height: 20px; border-radius: 6px; border: 1px solid var(--border); }
+  .swatch.light { background: #f6f6f3; }
+  .swatch.dark { background: #111216; }
+  .swatch.system { background: linear-gradient(135deg, #f6f6f3 50%, #111216 50%); }
+  .seg3 button.on .swatch { box-shadow: 0 0 0 2px var(--accent-fill); }
+</style>
