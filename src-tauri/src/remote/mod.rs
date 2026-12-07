@@ -3,7 +3,10 @@
 //! This side keeps one WebSocket to the relay (proving its room with its own
 //! key, so no shared access key), does the end-to-end handshake with each
 //! phone (crypto.rs), asks the person on this computer before a new phone is
-//! paired, checks the optional authenticator code and Face ID lock (twofa.rs),
+//! paired, checks the authenticator code (needed for every phone; the first
+//! phone sets it up) and the optional Face ID lock (twofa.rs), lets a phone
+//! that forgot Wren come back with the Wren id + code / Face ID, claims Wren's
+//! readable name on the relay,
 //! stores phone uploads as attachments, sends Web Push (push.rs), and hands
 //! every other phone request to the UI, which runs it through the same pane
 //! code as typing on this computer and answers with `send`. A locked phone
@@ -52,7 +55,12 @@ fn away_ms() -> u64 {
 }
 /// Wrong authenticator codes before a phone has to wait.
 const CODE_TRIES: u32 = 5;
-const CODE_WAIT_MS: u64 = 5 * 60 * 1000;
+const CODE_WAIT_MS: u64 = 15 * 60 * 1000;
+/// Wrong codes from phones coming back with the Wren id, within a day, before
+/// reconnecting turns off by itself.
+const RECONNECT_TRIES_PER_DAY: usize = 10;
+/// Phones coming back with the Wren id at the same time.
+const MAX_RECONNECTING: usize = 4;
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -71,6 +79,11 @@ pub enum RemoteEvent {
     /// A phone used the QR code (or, `unlock`, wants in without Face ID / code):
     /// ask the person on this computer.
     PairRequest { conn: u64, name: String, unlock: bool },
+    /// A phone that forgot Wren came back with the Wren id (`replaced`: it took
+    /// the place of a paired phone).
+    Reconnected { name: String, replaced: bool },
+    /// Too many wrong codes: reconnecting with the Wren id turned off by itself.
+    ReconnectOff,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -97,6 +110,16 @@ pub struct RemoteView {
     pub passkey_lock: bool,
     /// Phones paired with an older Wren must be paired again.
     pub repair_note: bool,
+    /// Readable name on the relay (e.g. amber-falcon-42).
+    pub wren_name: String,
+    /// pending | ok | taken | invalid (the relay's answer to the name).
+    pub name_state: String,
+    /// The fixed code: WREN-XXXX-XXXX-XXXX-XXXX.
+    pub wren_code: String,
+    /// Phones that forgot Wren may come back with the Wren id.
+    pub reconnect: bool,
+    /// When reconnecting turned off by itself (too many wrong codes).
+    pub reconnect_off_at: Option<u64>,
     /// off | connecting | online | offline | error
     pub status: String,
     pub error: Option<String>,
@@ -142,24 +165,37 @@ enum Stage {
 enum Lock {
     /// Type the authenticator code.
     Code,
+    /// No authenticator code on this computer yet: the phone sets it up with this secret.
+    Setup(Vec<u8>),
     /// Make a passkey (Face ID / fingerprint) with this challenge.
     Register(Vec<u8>),
+    /// Face ID offered once (the phone may say "Not now"), with this challenge.
+    Offer(Vec<u8>),
     /// Use the passkey with this challenge.
     Unlock(Vec<u8>),
     /// Needs the person on this computer (no code set up); the phone may ask.
     Ask,
     /// The person on this computer was asked.
     Asking,
+    /// A phone that forgot Wren came back with the Wren id: the code, or Face ID
+    /// with this challenge, first.
+    Reconnect(Vec<u8>),
+    /// Checked: which paired phone it is (Some = the one whose Face ID was used).
+    Which(Option<String>),
 }
 
 impl Lock {
     fn need(&self) -> &'static str {
         match self {
             Lock::Code => "code",
+            Lock::Setup(_) => "setup",
             Lock::Register(_) => "register",
+            Lock::Offer(_) => "offer",
             Lock::Unlock(_) => "unlock",
             Lock::Ask => "ask",
             Lock::Asking => "asking",
+            Lock::Reconnect(_) => "reconnect",
+            Lock::Which(_) => "which",
         }
     }
 }
@@ -198,6 +234,21 @@ struct Inner {
     active: HashMap<String, u64>,
     /// Wrong codes per phone: (count, wait until ms).
     code_fails: HashMap<String, (u32, u64)>,
+    /// Phones coming back with the Wren id, by connection (not saved until
+    /// they pass the code / Face ID and say which phone they are).
+    provisional: HashMap<u64, Device>,
+    /// Wrong codes from those phones: times (last day), wrong in a row, wait until.
+    re_fails: Vec<u64>,
+    re_streak: u32,
+    re_wait: u64,
+    /// pending | ok | taken | invalid
+    name_state: &'static str,
+    /// Generated names tried on this connection (another Wren had them).
+    name_tries: u32,
+    /// A rename waiting for the relay's answer: (name, answer).
+    name_wait: Option<(String, tokio::sync::oneshot::Sender<Result<String, String>>)>,
+    /// Push alerts to send (title, body, phone to leave out); sent by `Remote` after each frame.
+    alerts: Vec<(String, String, String)>,
 }
 
 impl Inner {
@@ -218,6 +269,11 @@ impl Inner {
             totp: self.saved.totp.is_some(),
             passkey_lock: self.saved.passkey_lock,
             repair_note: self.saved.repair_note,
+            wren_name: self.saved.name.clone(),
+            name_state: self.name_state.to_string(),
+            wren_code: crypto::wren_code(&self.saved.room),
+            reconnect: self.saved.reconnect,
+            reconnect_off_at: self.saved.reconnect_off_at,
             status: self.status.to_string(),
             error: self.error.clone(),
             host_name: self.host_name.clone(),
@@ -270,6 +326,7 @@ impl Inner {
     fn kick(&mut self, conn: u64) {
         self.relay_send(json!({ "t": "kick", "c": conn }));
         self.uploads.retain(|_, u| u.conn != conn);
+        self.provisional.remove(&conn);
         if let Some(c) = self.conns.remove(&conn)
             && !matches!(c.stage, Stage::Hello)
         {
@@ -316,6 +373,29 @@ impl Inner {
         crypto::secret_key(&unb64(&self.saved.host_key)?)
     }
 
+    fn relay_secret(&self) -> Result<p256::SecretKey, String> {
+        crypto::secret_key(&unb64(&self.saved.relay_key)?)
+    }
+
+    /// A paired phone, or one coming back with the Wren id on `conn`.
+    fn device(&self, conn: u64, id: &str) -> Option<Device> {
+        self.saved.devices.iter().find(|d| d.id == id).cloned().or_else(|| self.provisional.get(&conn).filter(|d| d.id == id).cloned())
+    }
+
+    /// Phones may come back with the Wren id (and there's something to check them with).
+    fn reconnect_allowed(&self) -> bool {
+        self.saved.reconnect && (self.saved.totp.is_some() || self.saved.devices.iter().any(|d| d.passkey.is_some()))
+    }
+
+    /// A phone that only knows the room (it typed the Wren id) asks who's there:
+    /// Wren's link key, signed with the key its room comes from.
+    fn who(&mut self, conn: u64) {
+        let (Ok(rk), Ok(hk)) = (self.relay_secret(), self.host_secret()) else { return self.deny(conn, "error") };
+        let host = b64(&crypto::public_raw(&hk));
+        let msg = json!({ "t": "id", "v": 1, "relay": b64(&crypto::public_raw(&rk)), "host": host, "sig": crypto::host_id_sig(&rk, &host), "name": self.saved.name });
+        self.plain(conn, msg);
+    }
+
     fn vapid_public(&self) -> String {
         unb64(&self.saved.vapid_key)
             .ok()
@@ -348,6 +428,8 @@ impl Inner {
             "vapid": self.vapid_public(),
             "device": { "id": device.id, "name": device.name },
             "push_kinds": self.saved.devices.iter().find(|d| d.id == device.id).map(|d| d.push_kinds.clone()).unwrap_or_default(),
+            "passkey": device.passkey.is_some(),
+            "wren": { "name": self.saved.name, "code": crypto::wren_code(&self.saved.room) },
         });
         let _ = self.seal_raw(conn, &ready);
         self.relock(conn);
@@ -360,28 +442,56 @@ impl Inner {
         if totp && device.needs_code {
             return Some(Lock::Code);
         }
-        if !self.saved.passkey_lock {
-            return None;
+        // Face ID lock first: a phone that isn't unlocked can't set anything up.
+        if self.saved.passkey_lock && !trusted {
+            return Some(match (&device.passkey, totp) {
+                (Some(_), _) => Lock::Unlock(random::<32>().to_vec()),
+                (None, true) => Lock::Code,
+                (None, false) => Lock::Ask,
+            });
         }
-        match (&device.passkey, trusted) {
-            (Some(_), true) => None,
-            (None, true) => Some(Lock::Register(random::<32>().to_vec())),
-            // Setting up Face ID on a phone that isn't trusted yet: code first, or this computer.
-            (None, false) if totp => Some(Lock::Code),
-            (None, false) => Some(Lock::Ask),
-            (Some(_), false) => Some(Lock::Unlock(random::<32>().to_vec())),
+        // Every phone needs the authenticator code; the first one sets it up.
+        if !totp {
+            return Some(Lock::Setup(twofa::new_totp_secret()));
         }
+        if device.passkey.is_none() {
+            if self.saved.passkey_lock {
+                return Some(Lock::Register(random::<32>().to_vec()));
+            }
+            if !device.face_offered {
+                return Some(Lock::Offer(random::<32>().to_vec()));
+            }
+        }
+        None
     }
 
     /// Works out the phone's lock again and tells the phone (and the UI) what changed.
     fn relock(&mut self, conn: u64) {
         let Some(Conn { stage: Stage::Ready { device, lock, trusted, .. }, .. }) = self.conns.get(&conn) else { return };
-        let Some(d) = self.saved.devices.iter().find(|d| &d.id == device).cloned() else { return };
-        let (old, trusted) = (lock.clone(), *trusted);
+        let (device, old, trusted) = (device.clone(), lock.clone(), *trusted);
+        // Coming back with the Wren id: stays at its step until it's done.
+        if let Some(d) = self.provisional.get(&conn).filter(|d| d.id == device).cloned() {
+            let next = match old {
+                Some(l @ (Lock::Reconnect(_) | Lock::Which(_))) => l,
+                _ => Lock::Reconnect(random::<32>().to_vec()),
+            };
+            return self.set_lock(conn, &d, Some(next), None);
+        }
+        let Some(d) = self.saved.devices.iter().find(|d| d.id == device).cloned() else { return };
         let mut next = self.needed_lock(&d, trusted);
         // A question already on this computer's screen stays there.
         if old == Some(Lock::Asking) && next == Some(Lock::Ask) {
             next = Some(Lock::Asking);
+        }
+        // The same step keeps its secret / challenge (the phone may be showing it).
+        if let (Some(o), Some(n)) = (&old, &next)
+            && std::mem::discriminant(o) == std::mem::discriminant(n)
+        {
+            next = old.clone();
+        }
+        // Nothing changed: the phone is already showing this step.
+        if next.is_some() && next == old {
+            return;
         }
         self.set_lock(conn, &d, next, None);
     }
@@ -405,10 +515,10 @@ impl Inner {
             }
             Some(l) => {
                 let challenge = match l {
-                    Lock::Register(c) | Lock::Unlock(c) => b64(c),
+                    Lock::Register(c) | Lock::Offer(c) | Lock::Unlock(c) | Lock::Reconnect(c) => b64(c),
                     _ => String::new(),
                 };
-                let msg = json!({
+                let mut msg = json!({
                     "t": "lock",
                     "need": l.need(),
                     "code": self.saved.totp.is_some(),
@@ -419,8 +529,24 @@ impl Inner {
                     "user": b64(d.id.as_bytes()),
                     "name": d.name,
                     "host": self.host_name,
+                    "wren": self.saved.name,
                     "error": error,
                 });
+                match l {
+                    Lock::Setup(secret) => {
+                        msg["totp"] = json!({ "secret": twofa::totp_secret_text(secret), "uri": twofa::totp_uri(secret, &self.host_name) });
+                    }
+                    Lock::Reconnect(_) => {
+                        msg["creds"] = json!(self.saved.devices.iter().filter_map(|d| d.passkey.as_ref().map(|p| p.id.clone())).collect::<Vec<_>>());
+                    }
+                    Lock::Which(via) => {
+                        let mut phones: Vec<&Device> = self.saved.devices.iter().collect();
+                        phones.sort_by_key(|d| std::cmp::Reverse(d.last_seen));
+                        msg["phones"] = json!(phones.iter().map(|d| json!({ "id": d.id, "name": d.name, "last_seen": d.last_seen })).collect::<Vec<_>>());
+                        msg["via"] = json!(via);
+                    }
+                    _ => {}
+                }
                 let _ = self.seal_raw(conn, &msg);
                 if was_announced {
                     self.emit(RemoteEvent::Disconnected { conn });
@@ -434,27 +560,83 @@ impl Inner {
     fn unlock_op(&mut self, conn: u64, device: &str, op: &str, msg: &Value, id: &Value) {
         let Some(Conn { stage: Stage::Ready { lock, .. }, .. }) = self.conns.get(&conn) else { return };
         let Some(lock) = lock.clone() else { return self.reply(conn, id, Err("This phone isn't locked.".into())) };
-        let Some(d) = self.saved.devices.iter().find(|d| d.id == device).cloned() else { return };
+        let Some(d) = self.device(conn, device) else { return };
         let s = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
         let bytes = |k: &str| unb64(s(k)).unwrap_or_default();
         let (origin, rp) = twofa::origin_and_rp(&self.saved.relay).unwrap_or_default();
-        let result: Result<(), String> = match op {
-            "unlock_code" => self.check_code(&d.id, s("code")),
-            "passkey_register" => match &lock {
-                Lock::Register(ch) => twofa::check_registration(ch, &origin, &rp, &bytes("client"), &bytes("auth"), &bytes("pub")).map(|_| {
+        /// What happens after a check passed.
+        enum Then {
+            /// Work out the lock again (trusted now).
+            Relock,
+            /// Go to this step.
+            Step(Lock),
+            /// Already handled.
+            Done,
+        }
+        let result: Result<Then, String> = match (op, &lock) {
+            ("unlock_code", Lock::Reconnect(_)) => match self.check_reconnect_code(s("code")) {
+                Err(e) if !self.saved.reconnect => {
+                    self.reply(conn, id, Err(e));
+                    return self.deny(conn, "noreconnect");
+                }
+                r => r.map(|_| Then::Step(Lock::Which(None))),
+            },
+            ("unlock_code", _) => self.check_code(&d.id, s("code")).map(|_| {
+                if let Some(x) = self.saved.devices.iter_mut().find(|x| x.id == d.id) {
+                    x.needs_code = false;
+                }
+                self.save();
+                Then::Relock
+            }),
+            ("totp_setup", Lock::Setup(secret)) => match twofa::totp_check(secret, s("code"), now_ms(), 0) {
+                Some(step) => {
+                    self.saved.totp = Some(store::Totp { secret: b64(secret), used: step });
+                    self.code_fails.clear();
                     if let Some(x) = self.saved.devices.iter_mut().find(|x| x.id == d.id) {
-                        x.passkey = Some(store::Passkey { id: s("cred").chars().take(1400).collect(), key: b64(&bytes("pub")) });
+                        x.needs_code = false;
                     }
                     self.save();
-                }),
-                _ => Err("Face ID isn't being set up right now.".into()),
+                    Ok(Then::Relock)
+                }
+                None => Err("That code isn't right. Check that the phone's clock is set automatically, and type the newest code.".into()),
             },
-            "passkey_unlock" => match (&lock, &d.passkey) {
-                (Lock::Unlock(ch), Some(pk)) if pk.id == s("cred") => twofa::check_assertion(ch, &origin, &rp, &unb64(&pk.key).unwrap_or_default(), &bytes("client"), &bytes("auth"), &bytes("sig")),
-                (Lock::Unlock(_), _) => Err("That passkey isn't the one this phone set up. Use the code or ask on the computer.".into()),
-                _ => Err("This phone doesn't need Face ID right now.".into()),
+            ("passkey_register", Lock::Register(ch) | Lock::Offer(ch)) => twofa::check_registration(ch, &origin, &rp, &bytes("client"), &bytes("auth"), &bytes("pub")).map(|_| {
+                if let Some(x) = self.saved.devices.iter_mut().find(|x| x.id == d.id) {
+                    x.passkey = Some(store::Passkey { id: s("cred").chars().take(1400).collect(), key: b64(&bytes("pub")) });
+                    x.face_offered = true;
+                }
+                self.save();
+                Then::Relock
+            }),
+            ("passkey_skip", Lock::Offer(_)) => {
+                if let Some(x) = self.saved.devices.iter_mut().find(|x| x.id == d.id) {
+                    x.face_offered = true;
+                }
+                self.save();
+                Ok(Then::Relock)
+            }
+            ("passkey_unlock", Lock::Unlock(ch)) => match &d.passkey {
+                Some(pk) if pk.id == s("cred") => twofa::check_assertion(ch, &origin, &rp, &unb64(&pk.key).unwrap_or_default(), &bytes("client"), &bytes("auth"), &bytes("sig")).map(|_| Then::Relock),
+                _ => Err("That passkey isn't the one this phone set up. Use the code or ask on the computer.".into()),
             },
-            "unlock_ask" => {
+            ("passkey_unlock", Lock::Reconnect(ch)) => match self.saved.devices.iter().find(|x| x.passkey.as_ref().is_some_and(|p| p.id == s("cred"))) {
+                Some(owner) => {
+                    let key = unb64(&owner.passkey.as_ref().map(|p| p.key.clone()).unwrap_or_default()).unwrap_or_default();
+                    let owner = owner.id.clone();
+                    twofa::check_assertion(ch, &origin, &rp, &key, &bytes("client"), &bytes("auth"), &bytes("sig")).map(|_| Then::Step(Lock::Which(Some(owner))))
+                }
+                None => Err("That passkey isn't one of this computer's phones. Type the code from your authenticator app.".into()),
+            },
+            ("reconnect_pick", Lock::Which(_)) => {
+                let pick = msg.get("device").and_then(Value::as_str).map(String::from);
+                self.reply(conn, id, Ok(Value::Null));
+                if let Err(e) = self.finish_reconnect(conn, pick.as_deref()) {
+                    self.set_lock(conn, &d, Some(Lock::Which(None)), Some(&e));
+                }
+                Ok(Then::Done)
+            }
+            ("unlock_ask", Lock::Reconnect(_) | Lock::Which(_) | Lock::Setup(_)) => Err("Type the code from your authenticator app.".into()),
+            ("unlock_ask", _) => {
                 if matches!(lock, Lock::Code) && self.saved.totp.is_some() && d.needs_code {
                     Err("Type the code from your authenticator app.".into())
                 } else {
@@ -464,31 +646,124 @@ impl Inner {
                     return;
                 }
             }
+            ("passkey_register" | "passkey_skip", _) => Err("Face ID isn't being set up right now.".into()),
+            ("passkey_unlock", _) => Err("This phone doesn't need Face ID right now.".into()),
+            ("totp_setup", _) => Err("The authenticator code is already set up. Type its code.".into()),
+            ("reconnect_pick", _) => Err("Check the code first.".into()),
             _ => Err("unknown".into()),
         };
         match result {
-            Ok(()) => {
-                if op == "unlock_code"
-                    && let Some(x) = self.saved.devices.iter_mut().find(|x| x.id == d.id)
-                {
-                    x.needs_code = false;
-                    self.save();
-                }
+            Ok(Then::Done) => {}
+            Ok(then) => {
                 if let Some(Conn { stage: Stage::Ready { trusted, .. }, .. }) = self.conns.get_mut(&conn) {
                     *trusted = true;
                 }
                 self.reply(conn, id, Ok(Value::Null));
-                self.relock(conn);
+                match then {
+                    Then::Step(l) => self.set_lock(conn, &d, Some(l), None),
+                    _ => {
+                        self.relock(conn);
+                        // The code was just set up: other phones waiting at the same step move on.
+                        if op == "totp_setup" {
+                            self.relock_all(true);
+                        }
+                    }
+                }
             }
             Err(e) => {
                 self.reply(conn, id, Err(e.clone()));
                 // Challenges are used once: a failed try gets a new one.
-                if matches!(lock, Lock::Register(_) | Lock::Unlock(_)) {
-                    let next = self.needed_lock(&d, false).map(|l| if matches!(lock, Lock::Register(_)) { Lock::Register(random::<32>().to_vec()) } else { l });
+                let next = match &lock {
+                    Lock::Register(_) => Some(Lock::Register(random::<32>().to_vec())),
+                    Lock::Offer(_) => Some(Lock::Offer(random::<32>().to_vec())),
+                    Lock::Reconnect(_) if op == "passkey_unlock" => Some(Lock::Reconnect(random::<32>().to_vec())),
+                    Lock::Unlock(_) => self.needed_lock(&d, false),
+                    _ => None,
+                };
+                if next.is_some() {
                     self.set_lock(conn, &d, next, Some(&e));
                 }
             }
         }
+    }
+
+    /// A phone that came back with the Wren id passed the check and said which phone it is.
+    fn finish_reconnect(&mut self, conn: u64, pick: Option<&str>) -> Result<(), String> {
+        let mut d = self.provisional.get(&conn).cloned().ok_or("Start again.")?;
+        let replaced = match pick {
+            Some(old_id) => {
+                let i = self.saved.devices.iter().position(|x| x.id == old_id).ok_or("That phone isn't paired any more. Choose another, or \"This is a new phone\".")?;
+                let old = self.saved.devices.remove(i);
+                d.name = old.name;
+                d.added_at = old.added_at;
+                d.push_kinds = old.push_kinds;
+                d.passkey = old.passkey;
+                d.face_offered = old.face_offered;
+                // The old page (if it's still open somewhere) can't get in any more.
+                let conns: Vec<u64> = self.conns.iter().filter(|(_, c)| matches!(&c.stage, Stage::Ready { device, .. } if *device == old.id)).map(|(k, _)| *k).collect();
+                for c in conns {
+                    self.deny(c, "removed");
+                }
+                self.active.remove(&old.id);
+                self.code_fails.remove(&old.id);
+                true
+            }
+            None => false,
+        };
+        self.provisional.remove(&conn);
+        d.needs_code = false;
+        d.last_seen = now_ms();
+        self.saved.devices.push(d.clone());
+        self.save();
+        if let Some(Conn { stage: Stage::Ready { trusted, .. }, .. }) = self.conns.get_mut(&conn) {
+            *trusted = true;
+        }
+        let paired = json!({ "t": "paired", "device": { "id": d.id, "name": d.name }, "host": self.host_name, "passkey": d.passkey.is_some() });
+        let _ = self.seal_raw(conn, &paired);
+        self.relock(conn);
+        self.emit(RemoteEvent::Reconnected { name: d.name.clone(), replaced });
+        self.alerts.push(("A phone reconnected with your Wren id".into(), format!("“{}” is using Wren on {} again. Not you? Remove it in Wren → Phone.", d.name, self.host_name), d.id.clone()));
+        Ok(())
+    }
+
+    /// A code from a phone coming back with the Wren id. Guessing is slowed
+    /// down for all of them together (they're new phones each time).
+    fn check_reconnect_code(&mut self, code: &str) -> Result<(), String> {
+        let now = now_ms();
+        if self.re_wait > now {
+            return Err(format!("Too many wrong codes. Try again in {} min.", (self.re_wait - now).div_ceil(60_000)));
+        }
+        let Some(t) = self.saved.totp.as_mut() else { return Err("That computer has no authenticator code yet. Use Face ID, or scan a new pairing code.".into()) };
+        let secret = unb64(&t.secret)?;
+        if let Some(step) = twofa::totp_check(&secret, code, now, t.used) {
+            t.used = step;
+            self.re_streak = 0;
+            self.save();
+            return Ok(());
+        }
+        self.re_streak += 1;
+        self.re_fails.retain(|t| now.saturating_sub(*t) < 86_400_000);
+        self.re_fails.push(now);
+        if self.re_fails.len() >= RECONNECT_TRIES_PER_DAY {
+            self.saved.reconnect = false;
+            self.saved.reconnect_off_at = Some(now);
+            self.re_fails.clear();
+            self.save();
+            self.emit(RemoteEvent::ReconnectOff);
+            // Everyone else trying right now is stopped too.
+            let others: Vec<u64> = self.provisional.keys().copied().collect();
+            for c in others {
+                self.deny(c, "noreconnect");
+            }
+            self.emit_status();
+            return Err("Too many wrong codes: reconnecting with the Wren id is now off. Turn it back on in Wren → Phone on the computer.".into());
+        }
+        if self.re_streak >= CODE_TRIES {
+            self.re_streak = 0;
+            self.re_wait = now + CODE_WAIT_MS;
+            return Err(format!("That code isn't right. Too many tries: wait {} min.", CODE_WAIT_MS / 60_000));
+        }
+        Err("That code isn't right (or was already used). Type the newest code from your authenticator app.".into())
     }
 
     fn check_code(&mut self, device: &str, code: &str) -> Result<(), String> {
@@ -535,7 +810,21 @@ impl Inner {
             }
             return self.accept(conn, &d, &nonce, false);
         }
+        let name: String = s("name").chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
+        let name = if name.is_empty() { "Phone".to_string() } else { name };
         let Some(mac) = m.get("mac").and_then(Value::as_str).and_then(|x| unb64(x).ok()) else {
+            // Typed the Wren id (this phone forgot Wren): the code / Face ID decide.
+            if m.get("re").and_then(Value::as_bool) == Some(true) {
+                if !self.reconnect_allowed() {
+                    return self.deny(conn, "noreconnect");
+                }
+                if self.provisional.len() >= MAX_RECONNECTING {
+                    return self.deny(conn, "busy");
+                }
+                let device = Device { id: id.to_string(), name, key: key_b64, added_at: now_ms(), last_seen: now_ms(), push: None, push_kinds: vec![], needs_code: false, passkey: None, face_offered: false };
+                self.provisional.insert(conn, device.clone());
+                return self.accept(conn, &device, &nonce, false);
+            }
             return self.deny(conn, "unknown");
         };
         let Some((secret, until)) = self.pairing.clone() else { return self.deny(conn, "expired") };
@@ -544,8 +833,6 @@ impl Inner {
         }
         // One QR code = one phone.
         self.pairing = None;
-        let name: String = s("name").chars().filter(|c| !c.is_control()).take(60).collect::<String>().trim().to_string();
-        let name = if name.is_empty() { "Phone".to_string() } else { name };
         let device = Device {
             id: id.to_string(),
             name: name.clone(),
@@ -556,6 +843,7 @@ impl Inner {
             push_kinds: vec![],
             needs_code: self.saved.totp.is_some(),
             passkey: None,
+            face_offered: false,
         };
         if let Some(c) = self.conns.get_mut(&conn) {
             c.stage = Stage::Waiting { device, nonce };
@@ -596,11 +884,20 @@ impl Inner {
                     self.active.insert(device.clone(), now_ms());
                 }
             }
-            Some(op @ ("unlock_code" | "passkey_register" | "passkey_unlock" | "unlock_ask")) => {
+            Some(op @ ("unlock_code" | "passkey_register" | "passkey_unlock" | "unlock_ask" | "totp_setup" | "passkey_skip" | "reconnect_pick")) => {
                 let op = op.to_string();
                 self.unlock_op(conn, &device, &op, &msg, &id);
             }
             _ if locked => self.reply(conn, &id, Err("Unlock Wren on this phone first.".into())),
+            // Phone Settings → "Set up Face ID".
+            Some("face_setup") => match self.device(conn, &device) {
+                Some(d) if d.passkey.is_none() => {
+                    self.reply(conn, &id, Ok(Value::Null));
+                    self.set_lock(conn, &d, Some(Lock::Offer(random::<32>().to_vec())), None);
+                }
+                Some(_) => self.reply(conn, &id, Err("Face ID is already set up for this phone.".into())),
+                None => {}
+            },
             Some("push") => {
                 let r = self.set_push(&device, &msg);
                 self.reply(conn, &id, r.map(|_| Value::Null));
@@ -686,6 +983,7 @@ impl Inner {
             }
             (Some("close"), Some(c)) => {
                 self.uploads.retain(|_, u| u.conn != c);
+                self.provisional.remove(&c);
                 if let Some(conn) = self.conns.remove(&c) {
                     if !matches!(conn.stage, Stage::Hello) {
                         self.emit(RemoteEvent::Disconnected { conn: c });
@@ -697,14 +995,58 @@ impl Inner {
                 let Some(d) = m.get("d").and_then(Value::as_str) else { return };
                 self.phone_frame(c, d);
             }
+            (Some("name"), None) => self.name_answer(&m),
             _ => {}
         }
+    }
+
+    /// The relay's answer to the name Wren claimed.
+    fn name_answer(&mut self, m: &Value) {
+        let ok = m.get("ok").and_then(Value::as_bool).unwrap_or(false);
+        let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+        let why = m.get("why").and_then(Value::as_str).unwrap_or("");
+        if let Some((want, tx)) = self.name_wait.take() {
+            if want == name {
+                let r = if ok {
+                    self.saved.name = name.clone();
+                    self.saved.name_auto = false;
+                    self.name_state = "ok";
+                    self.save();
+                    Ok(name)
+                } else {
+                    Err(match why {
+                        "taken" => format!("Another Wren already uses “{name}”. Try another name."),
+                        "busy" => "Too many name changes today. Try again tomorrow.".into(),
+                        _ => "The relay doesn't accept that name. Use 3 to 32 letters a-z, numbers and \"-\".".into(),
+                    })
+                };
+                let _ = tx.send(r);
+                return self.emit_status();
+            }
+            self.name_wait = Some((want, tx));
+        }
+        if name != self.saved.name {
+            return;
+        }
+        if ok {
+            self.name_state = "ok";
+        } else if why == "taken" && self.saved.name_auto && self.name_tries < 5 {
+            // Another Wren has the generated name: pick another.
+            self.name_tries += 1;
+            self.saved.name = store::new_name();
+            self.save();
+            self.relay_send(json!({ "t": "name", "name": self.saved.name }));
+        } else {
+            self.name_state = if why == "taken" { "taken" } else { "invalid" };
+        }
+        self.emit_status();
     }
 
     fn phone_frame(&mut self, conn: u64, d: &str) {
         let Ok(m) = serde_json::from_str::<Value>(d) else { return self.kick(conn) };
         let Some(c) = self.conns.get_mut(&conn) else { return };
         match &mut c.stage {
+            Stage::Hello if m.get("t").and_then(Value::as_str) == Some("who") => self.who(conn),
             Stage::Hello => self.hello(conn, &m),
             Stage::Waiting { .. } => {}
             Stage::Ready { device, ch, .. } => {
@@ -729,6 +1071,8 @@ impl Inner {
         let ready: Vec<u64> = self.conns.iter().filter(|(_, c)| !matches!(c.stage, Stage::Hello)).map(|(k, _)| *k).collect();
         self.conns.clear();
         self.uploads.clear();
+        self.provisional.clear();
+        self.name_wait = None;
         for conn in ready {
             self.emit(RemoteEvent::Disconnected { conn });
         }
@@ -816,6 +1160,14 @@ impl Remote {
             totp_pending: None,
             active: HashMap::new(),
             code_fails: HashMap::new(),
+            provisional: HashMap::new(),
+            re_fails: vec![],
+            re_streak: 0,
+            re_wait: 0,
+            name_state: "pending",
+            name_tries: 0,
+            name_wait: None,
+            alerts: vec![],
         };
         Self { inner: Arc::new(Mutex::new(inner)) }
     }
@@ -870,28 +1222,64 @@ impl Remote {
         Ok(TotpSetup { secret: text, uri, svg })
     }
 
-    /// Step 2: the first code from the app turns it on. Phones paired before keep working.
+    /// Step 2: the first code from the app turns it on (or replaces the old
+    /// app's secret). Phones paired before keep working. It can't be turned
+    /// off: every phone needs it.
     pub fn totp_enable(&self, code: &str) -> Result<RemoteView, String> {
         let mut i = self.lock();
         let secret = i.totp_pending.clone().ok_or("Start again: the setup expired.")?;
         let step = twofa::totp_check(&secret, code, now_ms(), 0).ok_or("That code isn't right. Check the time on this computer and your phone, and type the newest code.")?;
         i.saved.totp = Some(store::Totp { secret: b64(&secret), used: step });
         i.totp_pending = None;
+        i.code_fails.clear();
         i.save();
-        i.emit_status();
+        // Phones waiting to set it up themselves move on to typing its code.
+        i.relock_all(true);
         Ok(i.view())
     }
 
-    pub fn totp_disable(&self) -> RemoteView {
+    /// Phones that forgot Wren may (or may not) come back with the Wren id.
+    pub fn set_reconnect(&self, on: bool) -> RemoteView {
         let mut i = self.lock();
-        i.saved.totp = None;
-        i.totp_pending = None;
-        for d in &mut i.saved.devices {
-            d.needs_code = false;
-        }
+        i.saved.reconnect = on;
+        i.saved.reconnect_off_at = None;
+        i.re_fails.clear();
+        i.re_streak = 0;
+        i.re_wait = 0;
         i.save();
-        i.relock_all(true);
+        if !on {
+            let conns: Vec<u64> = i.provisional.keys().copied().collect();
+            for c in conns {
+                i.deny(c, "noreconnect");
+            }
+        }
+        i.emit_status();
         i.view()
+    }
+
+    /// A new readable name; the relay checks nobody else has it.
+    pub async fn set_name(&self, raw: &str) -> Result<RemoteView, String> {
+        let name = store::check_name(raw)?;
+        let rx = {
+            let mut i = self.lock();
+            if name == i.saved.name && i.name_state == "ok" {
+                return Ok(i.view());
+            }
+            if i.status != "online" {
+                return Err(if i.saved.enabled { "Wren isn't connected to the relay right now. Try again in a moment." } else { "Turn the phone link on first: the relay checks that nobody else has the name." }.into());
+            }
+            let (tx, rx) = tokio::sync::oneshot::channel();
+            i.name_wait = Some((name.clone(), tx));
+            i.relay_send(json!({ "t": "name", "name": name }));
+            rx
+        };
+        match tokio::time::timeout(Duration::from_secs(10), rx).await {
+            Ok(Ok(r)) => r.map(|_| self.view()),
+            _ => {
+                self.lock().name_wait = None;
+                Err("The relay didn't answer. It may need an update; try again later.".into())
+            }
+        }
     }
 
     /// Face ID / fingerprint on the phones. Phones connected now set it up right away.
@@ -1017,6 +1405,12 @@ impl Remote {
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
         {
             let mut i = self.lock();
+            // Claim (or keep) Wren's readable name; the answer comes as a frame.
+            i.name_tries = 0;
+            if i.name_state != "ok" {
+                i.name_state = "pending";
+            }
+            let _ = out_tx.send(json!({ "t": "name", "name": i.saved.name }).to_string());
             i.out = Some(out_tx);
             i.set_status("online", None);
         }
@@ -1025,7 +1419,16 @@ impl Remote {
         loop {
             tokio::select! {
                 frame = rx.next() => match frame {
-                    Some(Ok(Message::Text(t))) => self.lock().relay_frame(t.as_str()),
+                    Some(Ok(Message::Text(t))) => {
+                        let alerts = {
+                            let mut i = self.lock();
+                            i.relay_frame(t.as_str());
+                            std::mem::take(&mut i.alerts)
+                        };
+                        for (title, body, except) in alerts {
+                            self.alert(&title, &body, &except);
+                        }
+                    }
                     Some(Ok(Message::Close(Some(f)))) if u16::from(f.code) == 4000 => {
                         return Ok(Err("Another copy of Wren connected with the same phone link.".into()));
                     }
@@ -1143,6 +1546,18 @@ impl Remote {
         }
     }
 
+    /// A security note to every phone with notifications on (whatever kinds it
+    /// chose), except `except`.
+    fn alert(&self, title: &str, body: &str, except: &str) {
+        let (targets, vapid, subject) = {
+            let i = self.lock();
+            let targets: Vec<(String, push::Subscription)> = i.saved.devices.iter().filter(|d| d.id != except).filter_map(|d| d.push.clone().map(|s| (d.id.clone(), s))).collect();
+            let Ok(vapid) = unb64(&i.saved.vapid_key).and_then(|k| crypto::secret_key(&k)) else { return };
+            (targets, vapid, i.saved.relay.clone())
+        };
+        self.send_push(targets, vapid, subject, json!({ "title": title, "body": body.chars().take(240).collect::<String>(), "tag": "wren-security" }));
+    }
+
     /// Push to phones that want this kind and don't have Wren on screen.
     pub fn push(&self, kind: &str, title: &str, body: &str, tag: &str) {
         let (targets, vapid, subject) = {
@@ -1187,6 +1602,13 @@ impl Remote {
             "body": body.chars().take(240).collect::<String>(),
             "tag": tag,
         });
+        self.send_push(targets, vapid, subject, payload);
+    }
+
+    fn send_push(&self, targets: Vec<(String, push::Subscription)>, vapid: p256::SecretKey, subject: String, payload: Value) {
+        if targets.is_empty() {
+            return;
+        }
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
             let client = http_client();
@@ -1302,9 +1724,18 @@ mod tests {
         {
             let mut i = r.lock();
             i.saved.enabled = true;
+            i.saved.totp = Some(store::Totp { secret: b64(&twofa::new_totp_secret()), used: 0 });
             i.out = Some(tx);
         }
         (r, rx)
+    }
+
+    /// The current code of the computer's authenticator (one not used yet).
+    fn code_now(r: &Remote) -> String {
+        let i = r.lock();
+        let t = i.saved.totp.as_ref().unwrap();
+        let step = (now_ms() / 1000 / 30).max(t.used + 1);
+        twofa::totp_code(&unb64(&t.secret).unwrap(), step)
     }
 
     /// The phone's side of the handshake, as phone/src/protocol.ts does it.
@@ -1464,7 +1895,7 @@ mod tests {
             .spawn()
             .unwrap();
         // Play the UI: allow the new phone, answer its pings.
-        let deadline = std::time::Instant::now() + Duration::from_secs(40);
+        let deadline = std::time::Instant::now() + Duration::from_secs(200);
         loop {
             if let Ok(Some(_)) = phone.try_wait() {
                 break;
@@ -1498,7 +1929,7 @@ mod tests {
     fn tampered_boxes_close_the_connection_and_uploads_arrive() {
         let (r, mut rx) = test_remote();
         let phone = Phone::new();
-        let device = Device { id: phone.id.clone(), name: "P".into(), key: b64(&crypto::public_raw(&phone.key)), added_at: 0, last_seen: 0, push: None, push_kinds: vec![], needs_code: false, passkey: None };
+        let device = Device { id: phone.id.clone(), name: "P".into(), key: b64(&crypto::public_raw(&phone.key)), added_at: 0, last_seen: 0, push: None, push_kinds: vec![], needs_code: false, passkey: None, face_offered: true };
         let dir = r.lock().app_data.clone();
         r.lock().attachments = Some(Arc::new(attachments::Store::new(&dir)));
         r.lock().saved.devices.push(device);
@@ -1662,8 +2093,7 @@ mod tests {
         r.confirm(2, true).unwrap();
         assert_eq!(open(&mut ch2, &frames(&mut rx))[0]["t"], "unlocked");
 
-        // Turning both off: nothing to unlock any more.
-        r.totp_disable();
+        // Face ID lock off (the code can't be turned off): nothing to unlock any more.
         r.set_passkey_lock(false);
         r.lock().active.clear();
         r.lock().relay_frame(&json!({ "t": "open", "c": 3 }).to_string());
@@ -1672,6 +2102,204 @@ mod tests {
         let f = frames(&mut rx);
         assert_eq!(f.iter().filter(|f| f["t"] == "msg" && f["c"] == 3).count(), 2, "welcome + ready, no lock");
         assert!(!r.view().devices[0].locked);
+        std::fs::remove_dir_all(r.lock().app_data.clone()).ok();
+    }
+
+    /// Opens a sealed channel for a phone that knows Wren's key; returns the frames after `welcome`.
+    fn connect_phone(r: &Remote, rx: &mut mpsc::UnboundedReceiver<String>, c: u64, phone: &Phone, hello: String) -> (crypto::Channel, Vec<Value>) {
+        r.lock().relay_frame(&json!({ "t": "open", "c": c }).to_string());
+        r.lock().relay_frame(&json!({ "t": "msg", "c": c, "d": hello }).to_string());
+        let f = frames(rx);
+        let welcome = inner_msg(&f[0]);
+        assert_eq!(welcome["t"], "welcome", "{f:?}");
+        let host_pub = r.lock().host_secret().unwrap().public_key();
+        let mut ch = crypto::Channel::phone(&phone.key, &host_pub, &phone.nonce, &unb64(welcome["n"].as_str().unwrap()).unwrap());
+        let got = open_all(&mut ch, &f[1..]);
+        (ch, got)
+    }
+
+    fn open_all(ch: &mut crypto::Channel, f: &[Value]) -> Vec<Value> {
+        f.iter().filter(|f| f["t"] == "msg").map(|f| serde_json::from_slice(&ch.recv.open(inner_msg(f)["d"].as_str().unwrap()).unwrap()).unwrap()).collect()
+    }
+
+    fn send_req(r: &Remote, ch: &mut crypto::Channel, c: u64, m: Value) {
+        let d = json!({ "t": "e", "d": ch.send.seal(m.to_string().as_bytes()) }).to_string();
+        r.lock().relay_frame(&json!({ "t": "msg", "c": c, "d": d }).to_string());
+    }
+
+    #[test]
+    fn the_first_phone_sets_up_the_code_and_face_id_is_offered_once() {
+        let (r, mut rx) = test_remote();
+        r.lock().saved.totp = None;
+        // A phone paired before the code was needed (Wren 0.3.4).
+        let old = Phone::new();
+        r.lock().saved.devices.push(Device { id: old.id.clone(), name: "Old".into(), key: b64(&crypto::public_raw(&old.key)), added_at: 1, last_seen: 1, push: None, push_kinds: vec![], needs_code: false, passkey: None, face_offered: false });
+        let (mut ch, got) = connect_phone(&r, &mut rx, 1, &old, old.hello(None));
+        assert_eq!(got[0]["t"], "ready");
+        assert_eq!(got[0]["wren"]["code"], crypto::wren_code(&r.lock().saved.room));
+        assert_eq!(got[1]["need"], "setup", "asked once to set up the code (no skipping)");
+        let uri = got[1]["totp"]["uri"].as_str().unwrap();
+        assert!(uri.starts_with("otpauth://totp/Wren:"));
+        let text: String = got[1]["totp"]["secret"].as_str().unwrap().split(' ').collect();
+        let secret = data_encoding::BASE32_NOPAD.decode(text.as_bytes()).unwrap();
+        // Anything else is refused until then; a relock keeps the same secret.
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 1, "op": "watch", "slot": 0 }));
+        r.lock().relock(1);
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!((got.len(), got[0]["ok"].as_bool()), (1, Some(false)), "refused; the same step isn't sent again");
+        assert!(matches!(&r.lock().conns[&1].stage, Stage::Ready { lock: Some(Lock::Setup(s)), .. } if *s == secret), "same secret");
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 2, "op": "totp_setup", "code": "000000" }));
+        let right = twofa::totp_code(&secret, now_ms() / 1000 / 30);
+        let right = if right == "000000" { twofa::totp_code(&secret, now_ms() / 1000 / 30 + 1) } else { right };
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 3, "op": "totp_setup", "code": right }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!((got[0]["ok"].as_bool(), got[1]["ok"].as_bool()), (Some(false), Some(true)), "{got:?}");
+        assert!(r.lock().saved.totp.is_some());
+        assert_eq!(got[2]["need"], "offer", "then Face ID, once");
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 4, "op": "passkey_skip" }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!((got[0]["ok"].as_bool(), got[1]["t"].as_str()), (Some(true), Some("unlocked")));
+        assert!(r.lock().saved.devices[0].face_offered);
+        // Settings → Set up Face ID offers it again.
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 5, "op": "face_setup" }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!(got[1]["need"], "offer");
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 6, "op": "passkey_skip" }));
+        frames(&mut rx);
+
+        // A new phone paired now types the code (no setup again).
+        let code = r.pair().unwrap();
+        let secret2 = unb64(code.url.rsplit('.').next().unwrap()).unwrap();
+        let new = Phone { id: "phone-new123".into(), ..Phone::new() };
+        r.lock().relay_frame(&json!({ "t": "open", "c": 2 }).to_string());
+        r.lock().relay_frame(&json!({ "t": "msg", "c": 2, "d": new.hello(Some(&secret2)) }).to_string());
+        frames(&mut rx);
+        r.confirm(2, true).unwrap();
+        let f = frames(&mut rx);
+        let host_pub = r.lock().host_secret().unwrap().public_key();
+        let mut ch2 = crypto::Channel::phone(&new.key, &host_pub, &new.nonce, &unb64(inner_msg(&f[0])["n"].as_str().unwrap()).unwrap());
+        assert_eq!(open_all(&mut ch2, &f[1..])[1]["need"], "code");
+        std::fs::remove_dir_all(r.lock().app_data.clone()).ok();
+    }
+
+    #[test]
+    fn a_phone_that_forgot_wren_comes_back_with_the_wren_id() {
+        use p256::ecdsa::signature::Verifier;
+        let (r, mut rx) = test_remote();
+        let old = Phone::new();
+        r.lock().saved.devices.push(Device { id: old.id.clone(), name: "Vakhim's iPhone".into(), key: b64(&crypto::public_raw(&old.key)), added_at: 5, last_seen: 9, push: None, push_kinds: vec!["approval".into()], needs_code: false, passkey: None, face_offered: true });
+
+        // It only knows the room: Wren says who it is, signed with the room's key.
+        r.lock().relay_frame(&json!({ "t": "open", "c": 1 }).to_string());
+        r.lock().relay_frame(&json!({ "t": "msg", "c": 1, "d": json!({ "t": "who" }).to_string() }).to_string());
+        let id = inner_msg(&frames(&mut rx)[0]);
+        assert_eq!(id["t"], "id");
+        let relay_pub = unb64(id["relay"].as_str().unwrap()).unwrap();
+        assert_eq!(crypto::room_for(&relay_pub), r.lock().saved.room);
+        let sig = p256::ecdsa::Signature::from_slice(&unb64(id["sig"].as_str().unwrap()).unwrap()).unwrap();
+        let vk = p256::ecdsa::VerifyingKey::from_sec1_bytes(&relay_pub).unwrap();
+        assert!(vk.verify(format!("{}{}", crypto::HOST_LABEL, id["host"].as_str().unwrap()).as_bytes(), &sig).is_ok());
+        assert_eq!(id["host"], b64(&crypto::public_raw(&r.lock().host_secret().unwrap())));
+
+        // Then the usual hello, marked "re": a new phone key, locked until checked.
+        let phone = Phone { id: "phone-back01".into(), ..Phone::new() };
+        let mut h: Value = serde_json::from_str(&phone.hello(None)).unwrap();
+        h["re"] = json!(true);
+        r.lock().relay_frame(&json!({ "t": "msg", "c": 1, "d": h.to_string() }).to_string());
+        let f = frames(&mut rx);
+        let host_pub = r.lock().host_secret().unwrap().public_key();
+        let mut ch = crypto::Channel::phone(&phone.key, &host_pub, &phone.nonce, &unb64(inner_msg(&f[0])["n"].as_str().unwrap()).unwrap());
+        let got = open_all(&mut ch, &f[1..]);
+        assert_eq!(got[1]["need"], "reconnect");
+        assert!(r.lock().saved.devices.len() == 1, "not saved before the check");
+        assert!(r.send(Some(1), &json!({ "t": "app" })).is_err());
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 1, "op": "reconnect_pick", "device": old.id }));
+        assert_eq!(open_all(&mut ch, &frames(&mut rx))[0]["ok"], false, "can't pick before the code");
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 2, "op": "unlock_code", "code": "000000" }));
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 3, "op": "unlock_code", "code": code_now(&r) }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!(got[1]["ok"], true, "{got:?}");
+        assert_eq!(got[2]["need"], "which");
+        assert_eq!(got[2]["phones"][0]["name"], "Vakhim's iPhone");
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 4, "op": "reconnect_pick", "device": old.id }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert_eq!(got[0]["ok"], true);
+        assert_eq!((got[1]["t"].as_str(), got[1]["device"]["name"].as_str()), (Some("paired"), Some("Vakhim's iPhone")));
+        assert_eq!(got[2]["t"], "unlocked");
+        {
+            let i = r.lock();
+            assert_eq!(i.saved.devices.len(), 1, "it took the old phone's place");
+            let d = &i.saved.devices[0];
+            assert_eq!((d.id.as_str(), d.name.as_str(), d.added_at, d.push_kinds.clone()), ("phone-back01", "Vakhim's iPhone", 5, vec!["approval".to_string()]));
+            assert!(i.provisional.is_empty());
+        }
+        assert!(r.send(Some(1), &json!({ "t": "app" })).is_ok());
+        // The old key can't get in any more.
+        let (_, f) = {
+            r.lock().relay_frame(&json!({ "t": "open", "c": 2 }).to_string());
+            r.lock().relay_frame(&json!({ "t": "msg", "c": 2, "d": old.hello(None) }).to_string());
+            ((), frames(&mut rx))
+        };
+        let to_old: Vec<&Value> = f.iter().filter(|f| f["c"] == 2).collect();
+        assert_eq!(inner_msg(to_old[0])["why"], "unknown", "{f:?}");
+        assert_eq!(r.lock().alerts.len(), 1, "other phones are told");
+        std::fs::remove_dir_all(r.lock().app_data.clone()).ok();
+    }
+
+    #[test]
+    fn guessing_the_code_is_slowed_then_reconnecting_turns_off() {
+        let (r, mut rx) = test_remote();
+        let ch_of = |rx: &mut mpsc::UnboundedReceiver<String>, c: u64| {
+            let phone = Phone { id: format!("phone-guess{c}"), ..Phone::new() };
+            let mut h: Value = serde_json::from_str(&phone.hello(None)).unwrap();
+            h["re"] = json!(true);
+            connect_phone(&r, rx, c, &phone, h.to_string()).0
+        };
+        let mut ch = ch_of(&mut rx, 1);
+        let wrong = |r: &Remote, ch: &mut crypto::Channel, c: u64, id: u64| send_req(r, ch, c, json!({ "t": "req", "id": id, "op": "unlock_code", "code": "000001" }));
+        for n in 0..5 {
+            wrong(&r, &mut ch, 1, n);
+        }
+        // Even the right code waits now (for every phone trying).
+        send_req(&r, &mut ch, 1, json!({ "t": "req", "id": 9, "op": "unlock_code", "code": code_now(&r) }));
+        let got = open_all(&mut ch, &frames(&mut rx));
+        assert!(got[4]["error"].as_str().unwrap().contains("15 min"), "{got:?}");
+        assert!(got[5]["error"].as_str().unwrap().contains("Try again in"));
+        r.lock().re_wait = 0;
+        let mut ch2 = ch_of(&mut rx, 2);
+        for n in 0..5 {
+            wrong(&r, &mut ch2, 2, n);
+        }
+        let f = frames(&mut rx);
+        assert!(!r.lock().saved.reconnect && r.lock().saved.reconnect_off_at.is_some(), "10 wrong in a day: off");
+        assert!(f.iter().any(|f| f["t"] == "kick" && f["c"] == 1) && f.iter().any(|f| f["t"] == "kick" && f["c"] == 2));
+        // New tries are refused until it's turned back on.
+        let phone = Phone::new();
+        let mut h: Value = serde_json::from_str(&phone.hello(None)).unwrap();
+        h["re"] = json!(true);
+        r.lock().relay_frame(&json!({ "t": "open", "c": 3 }).to_string());
+        r.lock().relay_frame(&json!({ "t": "msg", "c": 3, "d": h.to_string() }).to_string());
+        assert_eq!(inner_msg(&frames(&mut rx)[0])["why"], "noreconnect");
+        r.set_reconnect(true);
+        assert!(r.view().reconnect && r.view().reconnect_off_at.is_none());
+        std::fs::remove_dir_all(r.lock().app_data.clone()).ok();
+    }
+
+    #[test]
+    fn wren_claims_its_name_and_picks_another_generated_one_if_taken() {
+        let (r, mut rx) = test_remote();
+        let first = r.lock().saved.name.clone();
+        r.lock().relay_frame(&json!({ "t": "name", "ok": false, "why": "taken", "name": first }).to_string());
+        let f = frames(&mut rx);
+        let second = r.lock().saved.name.clone();
+        assert_ne!(first, second);
+        assert_eq!((f[0]["t"].as_str(), f[0]["name"].as_str()), (Some("name"), Some(second.as_str())));
+        r.lock().relay_frame(&json!({ "t": "name", "ok": true, "name": second }).to_string());
+        assert_eq!(r.view().name_state, "ok");
+        // A name the person chose isn't replaced by itself.
+        r.lock().saved.name_auto = false;
+        r.lock().relay_frame(&json!({ "t": "name", "ok": false, "why": "taken", "name": second }).to_string());
+        assert_eq!((r.view().name_state.as_str(), r.view().wren_name), ("taken", second));
         std::fs::remove_dir_all(r.lock().app_data.clone()).ok();
     }
 
@@ -1690,7 +2318,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("wren-remote-lock-{}", b64(&random::<6>())));
         let r = Remote::new(dir.clone(), None);
         let totp = twofa::new_totp_secret();
-        {
+        // WREN_LOCK_MODE=reconnect: like a new Wren (no code yet, no Face ID lock): the phone sets the code up.
+        if std::env::var("WREN_LOCK_MODE").as_deref() != Ok("reconnect") {
             let mut i = r.lock();
             i.saved.totp = Some(store::Totp { secret: b64(&totp), used: 0 });
             i.saved.passkey_lock = true;
@@ -1713,6 +2342,12 @@ mod tests {
             }
             let Ok(ev) = ev_rx.recv_timeout(Duration::from_millis(200)) else { continue };
             println!("EVENT {}", ev["kind"]);
+            if ev["kind"] == "reconnected" {
+                std::fs::write(out.join("reconnected.txt"), ev.to_string()).ok();
+            }
+            if ev["kind"] == "status" {
+                std::fs::write(out.join("view.json"), ev["view"].to_string()).ok();
+            }
             match ev["kind"].as_str() {
                 Some("pair_request") => {
                     r.confirm(ev["conn"].as_u64().unwrap(), !out.join("deny").exists()).unwrap();

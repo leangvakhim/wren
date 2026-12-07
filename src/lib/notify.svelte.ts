@@ -87,6 +87,17 @@ export async function notify(pane: string, kind: NotifyKind, title: string, body
   }
 }
 
+/** Something about the phone link's safety (a phone came back with the Wren id, too many
+ *  wrong codes): shown whenever notifications are on, also while Wren is in front. */
+export async function securityNote(title: string, body: string) {
+  if (!settings.notify.enabled || !(await allowed())) return;
+  try {
+    send(title, body);
+  } catch (e) {
+    notifyState.error = String(e);
+  }
+}
+
 /** Settings → "Send a test notification" (also while Wren is in front). */
 export async function testNotification(): Promise<boolean> {
   if (!(await allowed())) return false;

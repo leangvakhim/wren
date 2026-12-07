@@ -2,6 +2,7 @@ import { invoke, Channel } from '@tauri-apps/api/core';
 import type { ModelInfo, Msg, SentFile } from './types';
 import type { AiEdit, NewTask, PanePatch, PhoneApp, PhoneMsg, PhonePaneMeta, PhoneRequest, ProjectChanges, Uploaded } from './remoteTypes';
 import { stepLabel } from './chatView';
+import { securityNote } from './notify.svelte';
 
 /** Phone link state from Rust (src-tauri/src/remote/mod.rs). */
 export interface RemoteDevice {
@@ -21,10 +22,20 @@ export interface RemoteView {
   enabled: boolean;
   /** Wren's relay (fixed). */
   relay: string;
-  /** This Wren's id on the relay (what the relay's owner would block). */
+  /** This Wren's room on the relay. */
   room: string;
+  /** Readable name on the relay (a phone that forgot Wren can type it). */
+  wren_name: string;
+  /** The relay's answer to the name. */
+  name_state: 'pending' | 'ok' | 'taken' | 'invalid';
+  /** The fixed Wren id: WREN-XXXX-XXXX-XXXX-XXXX. */
+  wren_code: string;
+  /** Phones that forgot Wren may come back with the Wren id + code / Face ID. */
+  reconnect: boolean;
+  /** When reconnecting turned off by itself (too many wrong codes). */
+  reconnect_off_at: number | null;
   keep_awake: boolean;
-  /** Authenticator code on (asked when pairing a new phone). */
+  /** Authenticator code set up (every phone needs it; the first phone sets it up). */
   totp: boolean;
   /** Face ID / fingerprint on the phones. */
   passkey_lock: boolean;
@@ -55,7 +66,9 @@ type RemoteEvent =
   | { kind: 'disconnected'; conn: number }
   | { kind: 'request'; conn: number; device: string; msg: { t?: string; id?: number } & PhoneRequest }
   /** `unlock`: an already paired phone wants in without Face ID / code. */
-  | { kind: 'pair_request'; conn: number; name: string; unlock: boolean };
+  | { kind: 'pair_request'; conn: number; name: string; unlock: boolean }
+  | { kind: 'reconnected'; name: string; replaced: boolean }
+  | { kind: 'reconnect_off' };
 
 export const remote = $state<{
   view: RemoteView | null;
@@ -441,6 +454,15 @@ function onEvent(ev: RemoteEvent) {
     case 'pair_request':
       remote.asks = [...remote.asks.filter((a) => a.conn !== ev.conn), { conn: ev.conn, name: ev.name, unlock: ev.unlock }];
       break;
+    case 'reconnected':
+      securityNote(
+        'A phone reconnected with your Wren id',
+        `“${ev.name}” ${ev.replaced ? 'is back' : 'was added'} after typing the code or using Face ID. Not you? Remove it in Wren → Phone.`,
+      );
+      break;
+    case 'reconnect_off':
+      securityNote('Reconnecting with the Wren id is off', 'Phones typed 10 wrong codes today. Turn it back on in Wren → Phone → Extra checks.');
+      break;
   }
 }
 
@@ -461,8 +483,11 @@ export const startTotp = () => invoke<TotpSetup>('remote_totp_start');
 export async function enableTotp(code: string) {
   remote.view = await invoke<RemoteView>('remote_totp_enable', { code });
 }
-export async function disableTotp() {
-  remote.view = await invoke<RemoteView>('remote_totp_disable');
+export async function setReconnect(on: boolean) {
+  remote.view = await invoke<RemoteView>('remote_set_reconnect', { on });
+}
+export async function setWrenName(name: string) {
+  remote.view = await invoke<RemoteView>('remote_set_name', { name });
 }
 export async function setPasskeyLock(on: boolean) {
   remote.view = await invoke<RemoteView>('remote_set_passkey_lock', { on });

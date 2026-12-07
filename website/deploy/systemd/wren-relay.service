@@ -3,8 +3,10 @@
 #
 # - Listens on 127.0.0.1 only (port 18787 unless setup-relay.sh --port chose another);
 #   Nginx serves https://remote.wren.leangvakhim.com from it.
-# - Runs as a throw-away system user (DynamicUser) that can't write anywhere.
-# - It only passes end-to-end encrypted messages along and stores nothing.
+# - Runs as a throw-away system user (DynamicUser) that can only write its own
+#   state folder /var/lib/wren-relay (names.json: Wren names → rooms, so a phone
+#   that forgot Wren can find it again). Messages are end-to-end encrypted and
+#   never stored.
 # - The port and settings come from /etc/wren-relay/env (root only, read by systemd).
 # - It reads /etc/wren-relay/blocked (Wren ids the owner blocked) every minute.
 [Unit]
@@ -19,6 +21,9 @@ EnvironmentFile=/etc/wren-relay/env
 Environment=HOST=127.0.0.1 PUBLIC_DIR=/opt/wren-relay/app/public NODE_ENV=production
 Restart=always
 RestartSec=3
+# names.json lives here (systemd passes the path as STATE_DIRECTORY).
+StateDirectory=wren-relay
+StateDirectoryMode=0700
 
 DynamicUser=yes
 UMask=0077

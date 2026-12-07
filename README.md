@@ -361,7 +361,10 @@ Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inb
 - The phone link (off by default) goes through a relay: Wren's own at
   remote.wren.leangvakhim.com. Each Wren has its own key and place there, so no
   one else's Wren or phone can reach yours. Messages are end-to-end encrypted between Wren and your phone; the relay
-  only passes them along and stores nothing. Push notifications are encrypted
+  only passes them along and stores none of them. It keeps one thing: your
+  Wren's readable name (e.g. amber-falcon-42) and which Wren has it, so a phone
+  that forgot Wren can find it again. Every phone needs your authenticator
+  code (Google / Microsoft Authenticator…) to pair and to come back. Push notifications are encrypted
   for your phone's browser too. On the phone, the pane's project folder can be
   read (Changes, Files, Previews), never written, without hidden or key files.
 - Claude Code panes run with telemetry, error reporting and surveys turned off
@@ -402,7 +405,7 @@ src-tauri/src/
                      Web Push, keep-awake (with tests; src/lib/remote.svelte.ts is the UI side)
   lib.rs             Tauri commands
 phone/               the phone page (Svelte), built into relay/public with `npm run build:phone`
-relay/               the relay (Node; stores nothing, sees only encrypted messages)
+relay/               the relay (Node; sees only encrypted messages, keeps only Wren names)
 design-runtime/      Design mode's renderer (React, Lucide, Recharts, Sucrase), built with
                      `npm run build:design` into src-tauri/design-runtime/ (embedded in the app)
 app-icon.svg         the "Perch" logo; regenerate icons with `npx tauri icon app-icon.png`

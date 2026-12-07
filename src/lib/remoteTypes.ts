@@ -112,14 +112,28 @@ export interface PhoneReady {
   vapid: string;
   device: { id: string; name: string };
   push_kinds: string[];
+  /** This phone has Face ID set up (older Wren: missing). */
+  passkey?: boolean;
+  /** This Wren's readable name and fixed code (for reconnecting; older Wren: missing). */
+  wren?: { name: string; code: string };
+}
+
+/** A phone that came back with the Wren id is paired again (save it now). */
+export interface PhonePaired {
+  t: 'paired';
+  device: { id: string; name: string };
+  host: string;
+  passkey: boolean;
 }
 
 /** The phone must unlock first (src-tauri/src/remote/mod.rs, `Lock`). */
 export interface PhoneLock {
   t: 'lock';
-  /** code = type the authenticator code; register = set up Face ID; unlock = use Face ID;
-   *  ask = may ask the person at the computer; asking = they were asked. */
-  need: 'code' | 'register' | 'unlock' | 'ask' | 'asking';
+  /** code = type the authenticator code; setup = set up the authenticator app (first phone);
+   *  register = set up Face ID (Face ID lock on); offer = Face ID offered ("Not now" allowed);
+   *  unlock = use Face ID; ask = may ask the person at the computer; asking = they were asked;
+   *  reconnect = came back with the Wren id: code or Face ID; which = which paired phone is this. */
+  need: 'code' | 'setup' | 'register' | 'offer' | 'unlock' | 'ask' | 'asking' | 'reconnect' | 'which';
   /** The authenticator code works too. */
   code: boolean;
   challenge: string;
@@ -129,7 +143,16 @@ export interface PhoneLock {
   user: string;
   name: string;
   host: string;
+  /** This Wren's readable name. */
+  wren?: string;
   error: string | null;
+  /** setup: the authenticator secret (typed in groups) and its otpauth:// link. */
+  totp?: { secret: string; uri: string };
+  /** reconnect: the passkeys of this computer's phones. */
+  creds?: string[];
+  /** which: the paired phones, and the one whose Face ID was used. */
+  phones?: { id: string; name: string; last_seen: number }[];
+  via?: string | null;
 }
 
 export interface PhoneUnlocked {
@@ -148,7 +171,7 @@ export interface PhoneRes {
   chunk?: string;
 }
 
-export type FromWren = PhoneApp | PhonePane | PhoneReady | PhoneRes | PhoneLock | PhoneUnlocked;
+export type FromWren = PhoneApp | PhonePane | PhoneReady | PhoneRes | PhoneLock | PhoneUnlocked | PhonePaired;
 
 /** Changes the phone can make to a pane. */
 export interface PanePatch {

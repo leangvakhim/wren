@@ -450,14 +450,14 @@ With this, your phone can reach Wren on your Mac from anywhere: chat with the op
 
 ```
 phone ──https──▶ remote.wren.leangvakhim.com (relay) ◀──https── Wren on your Mac
-         everything inside is end-to-end encrypted: the relay can't read it and stores nothing
+         everything inside is end-to-end encrypted: the relay can't read it and stores none of it
 ```
 
 | | |
 |---|---|
 | Address | **`https://remote.wren.leangvakhim.com`** (its own grey Cloudflare record and certificate) |
 | Relay | `/opt/wren-relay/app` on **Node 24 LTS** (`/opt/node`, from nodejs.org, checksum checked), service `wren-relay` on `127.0.0.1:18787`, a throw-away system user that can't write anywhere |
-| Who can use it | **Every Wren, with nothing to type.** Each Wren makes its own key and proves its own room with it, so nobody can reach another person's Wren, and a phone only gets in after it's paired in that Wren and **Allow** is clicked there. Optional extra checks per user: authenticator code, Face ID / fingerprint. Limits keep one user from crowding out others (200 computers online, 8 phones each, 10 computers per network address, 60 new connections per minute per address, 2 GB per computer per day). You can block one Wren (10.8). |
+| Who can use it | **Every Wren, with nothing to type.** Each Wren makes its own key and proves its own room with it, so nobody can reach another person's Wren, and a phone only gets in after it's paired in that Wren and **Allow** is clicked there. Every phone also needs the user's authenticator code (the first phone sets it up), and Face ID / fingerprint is optional. The only thing the relay keeps is each Wren's readable name (e.g. `amber-falcon-42`) in `/var/lib/wren-relay/names.json`, so a phone that forgot Wren can find it again by name or Wren id. Limits keep one user from crowding out others (200 computers online, 8 phones each, 10 computers per network address, 60 new connections per minute per address, 2 GB per computer per day). You can block one Wren (10.8). |
 | Updates | GitHub Actions (**Actions → Relay**) tests the relay and the phone page, then uploads them with a key that can only write into `/opt/wren-relay/app`. New relay code is checked first and only then loaded. A new phone page needs no restart. |
 
 Time needed: about 20 minutes, plus pairing your phone. The website, the feedback inbox and Sitelet keep running.
@@ -565,7 +565,8 @@ Wren on the Mac must be running and awake. The phone talks to it, not to the AI 
 - **Updates**: pushing changes to the relay or the phone page updates the server by itself (**Actions → Relay**). A phone reloads the new page the next time it opens it.
 - **After updating from a relay that used an access key**: run the setup command (10.3) once more. It removes the old key, adds the block list, and makes Nginx pass each visitor's address so the per-address limits work (until then they're simply off).
 - **Friends and family**: they install Wren and click **Phone → Turn on** on their own computer, then pair their own phone. Nothing to give them; they can't see your Wren and you can't see theirs.
-- **Block a Wren** (someone misuses the relay): ask for its **Wren id** (Wren → Phone) or find it in `sudo journalctl -u wren-relay`, then 🖥️ `echo THE_ID | sudo tee -a /etc/wren-relay/blocked`. Within a minute that Wren is disconnected and refused. Delete the line to unblock.
+- **After updating to Wren 0.3.5** (phones reconnect with the Wren id): run the setup command (10.3) once more. It gives the relay its state folder for the names. Until then names are kept in memory only and are lost when the relay restarts (Wren claims its name again each time it connects, so nothing breaks).
+- **Block a Wren** (someone misuses the relay): ask for its **Wren id** (`WREN-…`) or **Wren name** (Wren → Phone) or find its room in `sudo journalctl -u wren-relay`, then 🖥️ `echo THE_ID | sudo tee -a /etc/wren-relay/blocked`. Within a minute that Wren is disconnected and refused. Delete the line to unblock.
 - **A laptop was lost**: on another computer nothing is needed; on the lost Wren's phones use **Unpair**. If Face ID / the authenticator code was on, a stranger with the laptop's phone still can't get in.
 - **Remove a phone**: Wren → Phone → paired phones → **Remove**.
 - **Node security updates**: 🖥️ the same setup command with `--update-node` (installs the newest 24.x).

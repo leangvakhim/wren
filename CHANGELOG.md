@@ -23,6 +23,36 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.5
+
+**Get back into Wren from your phone after clearing it.** A phone that forgot
+Wren (cleared website data, a removed Home Screen app, a new browser) no longer
+needs a new pairing code from the computer.
+
+### New
+- **Reconnect with your Wren id**: on the phone's start screen, type your Wren
+  id (`WREN-XXXX-XXXX-XXXX-XXXX`) or your Wren's name, then your authenticator
+  code or Face ID. Then pick which paired phone it is (it keeps that phone's
+  name and notification settings) or add it as a new one.
+- **Wren name**: each Wren gets a readable name like `amber-falcon-42`. Rename
+  it in Wren → Phone → Connection; nobody else can have the same name.
+- **Authenticator code for every phone**: the first phone sets it up right
+  after scanning the pairing code ("Add to authenticator app" opens Google or
+  Microsoft Authenticator on the same phone). Phones paired before are asked
+  once.
+- **Face ID next time**: after the code, a phone can set up Face ID or
+  fingerprint to come back without typing (also in the phone's Settings).
+- The phone's Settings show your Wren id and name, ready to copy.
+
+### Improved
+- **Safety**: the phone checks that the computer it reaches really owns the
+  Wren id. After 5 wrong codes there's a 15-minute wait; after 10 wrong codes in
+  a day, reconnecting with the Wren id turns off until you turn it back on in
+  Wren → Phone → Extra checks. Your computer (and your other phones) get a
+  notification each time a phone reconnects.
+- The authenticator code can't be turned off any more; "Set up again…"
+  replaces it.
+
 ## 0.3.4
 
 **A calmer Wren, even with 3 or 4 panes.** The top of each pane, the message

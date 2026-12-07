@@ -197,3 +197,11 @@ h3 { font-size: 15px; margin: 18px 0 8px; }
 .queued b { color: var(--accent); flex-shrink: 0; }
 .queued span { flex: 1; min-width: 0; }
 .queued small { color: var(--muted); flex-shrink: 0; }
+
+/* Start screen: reconnect with the Wren id */
+.recard { margin-top: 10px; gap: 6px; text-align: left; padding: 14px; }
+.recard form { display: flex; flex-direction: column; }
+.recard .field:first-child { margin-top: 0; }
+.recard .field small { margin-top: 2px; }
+.ghost.reopen { margin-top: 6px; font-weight: 600; color: var(--accent); }
+.cancelre { margin-top: 12px; align-self: center; }

@@ -4,7 +4,7 @@
   import Switch from './Switch.svelte';
   import TabWindow, { type WinTab } from './TabWindow.svelte';
   import { ICON } from './winIcons';
-  import { cancelPairing, configureRemote, disableTotp, enableTotp, pairPhone, remote, removePhone, renamePhone, resetPasskey, setPasskeyLock, startTotp, type TotpSetup } from './remote.svelte';
+  import { cancelPairing, configureRemote, enableTotp, pairPhone, remote, removePhone, renamePhone, resetPasskey, setPasskeyLock, setReconnect, setWrenName, startTotp, type TotpSetup } from './remote.svelte';
   import { copyText } from './markdown';
 
   let { open = $bindable(false) }: { open: boolean } = $props();
@@ -22,6 +22,8 @@
     totpCode = '';
     totpError = null;
     menu = removing = renaming = null;
+    editingName = false;
+    nameError = null;
     if (remote.code) tab = 'pair';
   }
 
@@ -37,20 +39,44 @@
     }
   }
 
-  let idCopied = $state(false);
-  async function copyId() {
-    if (view && (await copyText(view.room))) {
-      idCopied = true;
-      setTimeout(() => (idCopied = false), 2000);
+  let idCopied = $state<'' | 'code' | 'name'>('');
+  async function copyId(what: 'code' | 'name') {
+    if (view && (await copyText(what === 'code' ? view.wren_code : view.wren_name))) {
+      idCopied = what;
+      setTimeout(() => (idCopied = ''), 2000);
     }
   }
+
+  // ---- Wren's readable name ----
+  let editingName = $state(false);
+  let nameDraft = $state('');
+  let nameError = $state<string | null>(null);
+  let nameSaving = $state(false);
+
+  async function saveWrenName() {
+    nameSaving = true;
+    nameError = null;
+    try {
+      await setWrenName(nameDraft);
+      editingName = false;
+    } catch (e) {
+      nameError = String(e);
+    } finally {
+      nameSaving = false;
+    }
+  }
+
+  const NAME_STATE: Record<string, string> = {
+    pending: 'Not checked with the relay yet (it is when the phone link is on).',
+    taken: 'Another Wren has this name. Choose another.',
+    invalid: "The relay didn't accept this name. Choose another.",
+  };
 
   // ---- extra checks ----
   let totpSetup = $state<TotpSetup | null>(null);
   let totpCode = $state('');
   let totpError = $state<string | null>(null);
   let totpBusy = $state(false);
-  let totpOff = $state(false);
 
   async function beginTotp() {
     totpError = null;
@@ -136,7 +162,8 @@
   function phoneLine(d: { locked: boolean; connected: boolean; last_seen: number; push: boolean; passkey: boolean }): string {
     const parts = [d.locked ? 'Connected, locked' : d.connected ? 'Connected' : cap(seen(d.last_seen))];
     if (d.push) parts.push('notifications on');
-    if (view?.passkey_lock) parts.push(d.passkey ? 'Face ID set up' : 'Face ID not set up yet');
+    if (d.passkey) parts.push('Face ID set up');
+    else if (view?.passkey_lock) parts.push('Face ID not set up yet');
     return parts.join(' · ');
   }
   const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
@@ -151,7 +178,13 @@
     },
     { key: 'pair', label: 'Pair a phone', icon: ICON.qr },
     { key: 'phones', label: 'Paired phones', icon: ICON.phone, count: view?.devices.length || null },
-    { key: 'checks', label: 'Extra checks', icon: ICON.lock },
+    {
+      key: 'checks',
+      label: 'Extra checks',
+      icon: ICON.lock,
+      att: view && (!view.totp || view.reconnect_off_at) ? 'warn' : '',
+      attLabel: view?.reconnect_off_at ? 'Reconnecting with the Wren id turned off by itself' : 'The authenticator code is set up by the first phone',
+    },
   ]);
 
   const HEAD: Record<string, { heading: string; line: string; info?: string[] }> = {
@@ -161,18 +194,20 @@
       info: [
         'From your phone you can answer approvals and questions, send messages, start tasks and open saved chats. Keep Wren open on this computer.',
         "Nothing to set up: this Wren has its own key and its own place on the relay, so other people's Wren and phones can't reach it, and only phones you pair here get in. The relay can't read anything.",
-        "The Wren id is only needed if you ever have to ask the relay's owner about this computer.",
+        'The Wren id and name let a phone that forgot Wren (cleared data, a new browser) come back: it types one of them, then your authenticator code or uses Face ID. Keep them somewhere; they are not secret on their own.',
+        "The relay keeps only the name and which Wren has it. The relay's owner may also ask for the Wren id if something is wrong.",
       ],
     },
     pair: { heading: 'Pair a phone', line: "Scan a one-time code with the phone's camera." },
     phones: { heading: 'Paired phones', line: 'Phones that can use this Wren.' },
-    checks: { heading: 'Extra checks', line: 'Optional locks for new phones and for opening Wren on the phone.' },
+    checks: { heading: 'Extra checks', line: 'The code every phone needs, coming back with the Wren id, and Face ID.' },
   };
 
   function onCancel(): boolean {
-    if (menu || removing || renaming || totpOff) {
+    if (menu || removing || renaming || editingName || totpSetup) {
       menu = removing = renaming = null;
-      totpOff = false;
+      editingName = false;
+      totpSetup = null;
       return true;
     }
     return false;
@@ -204,7 +239,7 @@
   heading={HEAD[tab].heading}
   line={HEAD[tab].line}
   info={HEAD[tab].info ?? []}
-  busy={() => !!remote.code || !!totpSetup || saving || totpBusy}
+  busy={() => !!remote.code || !!totpSetup || saving || totpBusy || nameSaving || editingName}
   onopen={loadForm}
   onclose={cancelPairing}
   oncancel={onCancel}
@@ -245,9 +280,26 @@
       </div>
       <div class="w-copyrow">
         <span>Wren id</span>
-        <code>{view.room}</code>
-        <button class="w-icon sm" onclick={copyId} aria-label="Copy the Wren id" title={idCopied ? 'Copied' : 'Copy'}>{@render svg(idCopied ? ICON.check : ICON.copy, 14)}</button>
+        <code title="Type it on a phone that forgot Wren">{view.wren_code}</code>
+        <button class="w-icon sm" onclick={() => copyId('code')} aria-label="Copy the Wren id" title={idCopied === 'code' ? 'Copied' : 'Copy'}>{@render svg(idCopied === 'code' ? ICON.check : ICON.copy, 14)}</button>
       </div>
+      <div class="w-copyrow">
+        <span>Wren name</span>
+        {#if editingName}
+          <form class="rename" onsubmit={(e) => { e.preventDefault(); saveWrenName(); }}>
+            <input bind:value={nameDraft} maxlength="32" aria-label="Wren name" use:focusNow autocapitalize="off" spellcheck="false" oninput={() => (nameError = null)} />
+            <button class="w-btn primary" type="submit" disabled={nameSaving || !nameDraft.trim()}>{nameSaving ? 'Checking…' : 'Save'}</button>
+            <button class="w-btn" type="button" onclick={() => { editingName = false; nameError = null; }}>Cancel</button>
+          </form>
+        {:else}
+          <code title="A phone that forgot Wren can type this instead of the id">{view.wren_name}</code>
+          <button class="w-icon sm" onclick={() => copyId('name')} aria-label="Copy the Wren name" title={idCopied === 'name' ? 'Copied' : 'Copy'}>{@render svg(idCopied === 'name' ? ICON.check : ICON.copy, 14)}</button>
+          <button class="w-icon sm" onclick={() => { nameDraft = view?.wren_name ?? ''; editingName = true; nameError = null; }} aria-label="Rename" title="Rename">{@render svg(ICON.pen, 14)}</button>
+        {/if}
+      </div>
+      {#if nameError}<p class="w-err namehint" role="alert">{nameError}</p>
+      {:else if editingName}<p class="w-note namehint">3 to 32 letters a-z, numbers and “-”. The old name stops working at once.</p>
+      {:else if view.name_state !== 'ok' && NAME_STATE[view.name_state]}<p class="w-note namehint">{NAME_STATE[view.name_state]}</p>{/if}
     </div>
   {:else if tab === 'pair'}
     {#if !view.enabled}
@@ -267,6 +319,7 @@
             <li><span>Open the phone's camera and point it at the code.</span></li>
             <li><span>Tap the link, then <b>Pair</b>.</span></li>
             <li><span>Allow the phone here when Wren asks.</span></li>
+            <li><span>{view.totp ? 'Type the code from your authenticator app on the phone.' : 'The phone sets up the authenticator code (once for this computer).'}</span></li>
             <li><span>iPhone: tap Share → <b>Add to Home Screen</b> to get notifications.</span></li>
           </ol>
           <p class="timer">{@render svg(ICON.lock, 13)} Works once · {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left. Don't share it.</p>
@@ -346,21 +399,19 @@
         <span class="w-ico">{@render svg(ICON.key)}</span>
         <div class="t">
           <b>Authenticator code</b>
-          <small>New phones also type the 6-digit code from Google Authenticator, Microsoft Authenticator or a similar app. Also the fallback for Face ID.</small>
+          <small>
+            Every phone types the 6-digit code from Google Authenticator, Microsoft Authenticator or a similar app when it pairs, and when it comes back with the Wren id.
+            {view.totp ? '' : ' Not set up yet: the first phone that connects sets it up, or set it up here.'}
+          </small>
         </div>
-        {#if view.totp}
-          {#if totpOff}
-            <button class="w-btn" onclick={() => (totpOff = false)}>Keep</button>
-            <button class="w-btn danger" onclick={async () => { await disableTotp(); totpOff = false; }}>Turn off</button>
-          {:else}
-            <span class="w-chip ok">On</span>
-            <button class="w-btn" onclick={() => (totpOff = true)}>Turn off…</button>
-          {/if}
+        {#if view.totp && !totpSetup}
+          <span class="w-chip ok">On</span>
+          <button class="w-btn" onclick={beginTotp} title="Use a new authenticator entry (the old one stops working)">Set up again…</button>
         {:else if !totpSetup}
           <button class="w-btn" onclick={beginTotp}>Set up…</button>
         {/if}
       </div>
-      {#if totpSetup && !view.totp}
+      {#if totpSetup}
         <div class="w-srow top">
           <div class="code small" aria-label="QR code for your authenticator app">{@html totpSetup.svg}</div>
           <div class="steps">
@@ -381,24 +432,37 @@
                       aria-label="6-digit code"
                       onkeydown={(e) => e.key === 'Enter' && finishTotp()}
                     />
-                    <button class="w-btn primary" disabled={totpBusy || totpCode.replace(/\s/g, '').length !== 6} onclick={finishTotp}>Turn on</button>
+                    <button class="w-btn primary" disabled={totpBusy || totpCode.replace(/\s/g, '').length !== 6} onclick={finishTotp}>{view.totp ? 'Replace' : 'Turn on'}</button>
                     <button class="w-btn" onclick={() => (totpSetup = null)}>Cancel</button>
                   </span>
                 </span>
               </li>
             </ol>
             {#if totpError}<p class="w-err" role="alert">{totpError}</p>{/if}
-            <p class="w-note">Keep the app: without it, new phones can only be added after you turn this off here.</p>
+            <p class="w-note">{view.totp ? 'The old entry in your authenticator app stops working; delete it there afterwards.' : 'Keep the app: phones need its code to pair and to come back.'}</p>
           </div>
         </div>
       {/if}
       <div class="w-srow">
+        <span class="w-ico">{@render svg(ICON.phone)}</span>
+        <div class="t">
+          <b>Reconnect with the Wren id</b>
+          <small>
+            A phone that forgot Wren gets back in with the Wren id or name, then the code or Face ID. Turns off by itself after 10 wrong codes in a day.
+            {#if view.reconnect_off_at && !view.reconnect}
+              <span class="offnote">{@render svg(ICON.warn, 13)} Turned off by itself {new Date(view.reconnect_off_at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} after 10 wrong codes.</span>
+            {/if}
+          </small>
+        </div>
+        <Switch checked={view.reconnect} label="Reconnect with the Wren id" onchange={(v) => setReconnect(v)} />
+      </div>
+      <div class="w-srow">
         <span class="w-ico">{@render svg(ICON.face)}</span>
         <div class="t">
-          <b>Face ID / fingerprint on the phone</b>
-          <small>Asked when Wren opens on the phone and after 5 minutes away. Each phone sets it up once{view.totp ? '; the authenticator code works when Face ID doesn’t' : '; if it fails, the phone can ask you here'}.</small>
+          <b>Ask for Face ID when Wren opens on the phone</b>
+          <small>Also after 5 minutes away. Phones that set up Face ID use it to come back with the Wren id too; the code always works as well.</small>
         </div>
-        <Switch checked={view.passkey_lock} label="Face ID / fingerprint on the phone" onchange={(v) => setPasskeyLock(v)} />
+        <Switch checked={view.passkey_lock} label="Ask for Face ID when Wren opens on the phone" onchange={(v) => setPasskeyLock(v)} />
       </div>
     </div>
     {#if totpError && !totpSetup}<p class="w-err" role="alert">{totpError}</p>{/if}
@@ -429,4 +493,7 @@
   .rename input { flex: 1; min-width: 0; border-color: var(--accent); font-weight: 600; }
   .otp { width: 10ch; font-family: var(--mono); letter-spacing: 0.12em; }
   .secret { user-select: all; overflow-wrap: anywhere; font-size: 12px; }
+  .rename input[maxlength="32"] { font-family: var(--mono); font-weight: 500; }
+  .namehint { margin: 2px 0 6px; padding: 0 12px; }
+  .offnote { display: flex; align-items: center; gap: 5px; margin-top: 4px; color: color-mix(in srgb, var(--status-warning) 60%, var(--text)); }
 </style>

@@ -3,7 +3,7 @@
 The relay lets your phone reach Wren on your computer from anywhere. It only
 passes messages along: Wren and the phone encrypt everything end to end
 (P-256 keys, AES-256-GCM), so the relay can't read your chats, approvals or
-files, and it stores nothing. It also serves the phone page.
+files, and it stores none of them. It also serves the phone page.
 
 ```
 phone ──https/wss──▶ relay ◀──wss── Wren on your computer
@@ -15,7 +15,21 @@ room is derived from it (first 16 bytes of SHA-256 of the public key), and it
 signs the relay's random challenge to get in. So nobody can take over another
 person's room. Phones need no key; they still can't do anything until they're
 paired in that Wren and **Allow** is clicked on the computer (plus, if that
-person turned them on, an authenticator code and Face ID).
+the authenticator code, and Face ID if that person turned it on).
+
+## Names (the one thing it keeps)
+
+Each Wren claims a readable name (`{t:"name", name}` on its connection; e.g.
+`amber-falcon-42`, renameable in Wren → Phone). A phone that forgot Wren
+(cleared data) types that name or the fixed Wren id `WREN-XXXX-XXXX-XXXX-XXXX`
+(the room's first 10 bytes, base32) and asks `GET /api/find?id=…` for the room.
+The phone then checks Wren's link key against the room (signed by the key the
+room comes from, and the typed code must match the room), so the relay can't
+send it elsewhere; Wren asks for the authenticator code or Face ID before
+anything else. Names are saved in `$WREN_RELAY_STATE/names.json` (systemd:
+`StateDirectory`), one per Wren, unique; a rename frees the old name at once;
+names of Wren copies that haven't connected for a year are dropped. Look-ups
+are limited to 20 a minute per address.
 
 ## Wren's own relay
 

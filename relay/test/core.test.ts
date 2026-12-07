@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { AUTH_LABEL, CLOSE, Relay, b64url, roomFor, type Sock } from '../src/core.ts';
+import { AUTH_LABEL, CLOSE, Names, Relay, b64url, codeOf, parseCode, roomFor, type Sock } from '../src/core.ts';
 
 class FakeSock implements Sock {
   sent: Record<string, unknown>[] = [];
@@ -184,4 +184,86 @@ test("the server's owner can block a Wren", async () => {
   const later = new FakeSock();
   await relay.host(later).onMessage(await answer(later, key));
   assert.equal(later.sent[1]?.t, 'ok');
+});
+
+test('Wren ids: fixed codes from the room, typed loosely', () => {
+  // Same vector as src-tauri/src/remote/crypto.rs (wren_code_matches_the_relay).
+  const room = b64url(Uint8Array.from({ length: 16 }, (_, i) => i * 17));
+  assert.equal(codeOf(room), 'WREN-008J-4CT4-ANK7-F24S');
+  assert.equal(parseCode('wren 008j 4ct4 ank7 f24s'), 'WREN-008J-4CT4-ANK7-F24S');
+  assert.equal(parseCode('OO8J-4CT4-ANK7-F24S'), 'WREN-008J-4CT4-ANK7-F24S', 'O = 0');
+  assert.equal(parseCode('1IL0-0000-0000-0000'), 'WREN-1110-0000-0000-0000', 'I and L = 1');
+  assert.equal(parseCode('WREN-008J-4CT4-ANK7'), 'WREN-WREN-008J-4CT4-ANK7', 'without its last group it reads as another code (the phone checks it)');
+  assert.equal(parseCode('008J-4CT4-ANK7'), null);
+  assert.equal(parseCode('amber-falcon-42'), null);
+});
+
+test('names: one per Wren, unique, renaming frees the old one', async () => {
+  const a = await online();
+  const b = await online();
+  let saved = 0;
+  a.relay.names.save = () => saved++;
+  const ask = async (o: typeof a, name: string) => {
+    await o.h.onMessage(JSON.stringify({ t: 'name', name }));
+    return o.host.sent.at(-1)!;
+  };
+  assert.deepEqual(await ask(a, 'Amber-Falcon-42'), { t: 'name', ok: true, name: 'amber-falcon-42' });
+  assert.equal(saved, 1);
+  // Both relays are separate objects in this test; share one for the "taken" check.
+  const relay = a.relay;
+  const other = new FakeSock();
+  const ho = relay.host(other);
+  await ho.onMessage(await answer(other, b.key));
+  await ho.onMessage(JSON.stringify({ t: 'name', name: 'amber-falcon-42' }));
+  assert.deepEqual(other.sent.at(-1), { t: 'name', ok: false, why: 'taken', name: 'amber-falcon-42' });
+  for (const bad of ['ab', '-ab', 'a b c', 'wren', 'a--b', 'x'.repeat(33), 'WREN-008J-4CT4-ANK7-F24S']) {
+    assert.equal((await ask(a, bad)).why, 'invalid', bad);
+  }
+  assert.equal((await ask(a, 'vakhim-mac')).ok, true);
+  assert.equal(relay.find('amber-falcon-42'), undefined, 'the old name is free at once');
+  assert.deepEqual(relay.find('Vakhim-Mac'), { room: a.room, code: codeOf(a.room), name: 'vakhim-mac', online: true });
+  assert.equal(relay.find(codeOf(a.room).toLowerCase())?.room, a.room);
+  assert.equal(relay.find(codeOf(b.room))?.room, b.room, 'online Wren without a name: found by code');
+  await ho.onMessage(JSON.stringify({ t: 'name', name: 'amber-falcon-42' }));
+  assert.equal(other.sent.at(-1)!.ok, true);
+  // Offline: still found (the name stays), but marked offline.
+  a.h.onClose();
+  assert.deepEqual(relay.find('vakhim-mac'), { room: a.room, code: codeOf(a.room), name: 'vakhim-mac', online: false });
+  assert.equal(relay.find(codeOf(a.room))?.online, false);
+  // The owner can block by name or code too.
+  relay.setBlocked(['amber-falcon-42']);
+  assert.equal(other.closed?.[0], CLOSE.blocked);
+  assert.equal(relay.find('amber-falcon-42'), undefined);
+});
+
+test('names survive a restart and expire after a year; look-ups are limited', () => {
+  let now = Date.UTC(2026, 11, 7);
+  const n = new Names();
+  n.now = () => now;
+  let file: Record<string, { room: string; seen: number }> = {};
+  n.save = (all) => (file = JSON.parse(JSON.stringify(all)));
+  const room = b64url(new Uint8Array(16).fill(7));
+  assert.equal(n.claim(room, 'blue-wren-7').ok, true);
+  const again = new Names();
+  again.now = () => now;
+  again.load({ ...file, 'bad name': { room, seen: now }, 'x-y-z': { room: 'short', seen: now } });
+  assert.equal(again.find('blue-wren-7'), room);
+  assert.deepEqual(Object.keys(again.all()), ['blue-wren-7']);
+  now += 366 * 86_400_000;
+  const late = new Names();
+  late.now = () => now;
+  late.load(file);
+  assert.equal(late.find('blue-wren-7'), '');
+  // Squatting: a few changes a day per Wren.
+  const s = new Names();
+  s.maxChangesPerDay = 3;
+  assert.equal(s.claim(room, 'one-a').ok, true);
+  assert.equal(s.claim(room, 'one-b').ok, true);
+  assert.equal(s.claim(room, 'one-c').ok, true);
+  assert.deepEqual(s.claim(room, 'one-d'), { ok: false, why: 'busy', name: 'one-d' });
+  assert.equal(s.claim(room, 'one-c').ok, true, 'claiming its own name again is free');
+  const r = new Relay();
+  for (let i = 0; i < 20; i++) r.find('nobody-here', '1.2.3.4');
+  assert.equal(r.find('nobody-here', '1.2.3.4'), null);
+  assert.equal(r.find('nobody-here', '5.6.7.8'), undefined);
 });

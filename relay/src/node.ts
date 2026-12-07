@@ -3,6 +3,7 @@
  * server). Serves the phone page from ./public and the two WebSocket endpoints:
  *   /host   one Wren (proves it owns its room with its own key; no shared key)
  *   /phone  phones (?room=…); everything they send is end-to-end encrypted
+ * and GET /api/find?id=<Wren id or name> (a phone that forgot Wren finds it again).
  *
  * Settings (environment):
  *   PORT             default 8787
@@ -12,12 +13,15 @@
  *                    read again every minute
  *   WREN_RELAY_CLIENT_HEADER  header with the visitor's address set by the proxy
  *                    in front (Nginx: X-Wren-Client); default: the socket's address
+ *   WREN_RELAY_STATE  folder for names.json (Wren names → rooms); default: systemd's
+ *                    STATE_DIRECTORY; neither = names are kept in memory only
  *
  * Put it behind HTTPS (e.g. Caddy): phones need HTTPS for encryption,
  * Add to Home Screen and push notifications.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -33,6 +37,37 @@ const CLIENT_HEADER = (process.env.WREN_RELAY_CLIENT_HEADER ?? '').toLowerCase()
 if (process.env.WREN_RELAY_KEYS) console.warn('WREN_RELAY_KEYS is no longer used: every Wren proves its own room with its own key.');
 
 const relay = new Relay();
+
+// ---- names (the only thing the relay keeps) ----
+const STATE = process.env.WREN_RELAY_STATE ?? process.env.STATE_DIRECTORY?.split(':')[0] ?? '';
+const NAMES_FILE = STATE ? join(STATE, 'names.json') : '';
+if (NAMES_FILE) {
+  try {
+    relay.names.load(JSON.parse(readFileSync(NAMES_FILE, 'utf8')));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.error(`Couldn't read ${NAMES_FILE}: ${(e as Error).message}`);
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let writing = Promise.resolve();
+  relay.names.save = () => {
+    if (timer) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const text = JSON.stringify(relay.names.all());
+      writing = writing.then(async () => {
+        try {
+          await writeFile(NAMES_FILE + '.tmp', text, { mode: 0o600 });
+          await rename(NAMES_FILE + '.tmp', NAMES_FILE);
+        } catch (e) {
+          console.error(`Couldn't save ${NAMES_FILE}: ${(e as Error).message}`);
+        }
+      });
+    }, 1000);
+  };
+  console.log(`Names: ${Object.keys(relay.names.all()).length} (${NAMES_FILE})`);
+} else {
+  console.warn('No WREN_RELAY_STATE: Wren names are kept in memory only.');
+}
 
 /** The block list: one room id per line (shown in Wren → Phone as "Wren id"). */
 let blockedText = '';
@@ -102,6 +137,12 @@ function previewHeaders(host: string): Record<string, string> {
 
 async function serveFile(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
+  if (url.pathname === '/api/find') {
+    const found = relay.find(url.searchParams.get('id') ?? '', addressOf(req));
+    const status = found ? 200 : found === null ? 429 : 404;
+    res.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(found ?? { error: found === null ? 'busy' : 'not found' }));
+  }
   if (url.pathname === '/healthz') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify(relay.stats()));

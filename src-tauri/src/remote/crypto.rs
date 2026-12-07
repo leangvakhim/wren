@@ -84,6 +84,42 @@ pub fn room_for(relay_pub: &[u8]) -> String {
     b64(&Sha256::digest(relay_pub)[..16])
 }
 
+/// Crockford base32 (no I, L, O, U), as relay/src/core.ts `codeOf`.
+const B32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/// The Wren id people type on a phone that forgot Wren: WREN-XXXX-XXXX-XXXX-XXXX,
+/// the room's first 10 bytes. The phone checks that the room the relay gives
+/// it has this code, so the relay can't send it to another computer.
+pub fn wren_code(room: &str) -> String {
+    let Ok(bytes) = unb64(room) else { return String::new() };
+    if bytes.len() != 16 {
+        return String::new();
+    }
+    let (mut acc, mut bits, mut out) = (0u32, 0u32, String::new());
+    for b in &bytes[..10] {
+        acc = (acc << 8) | *b as u32;
+        bits += 8;
+        while bits >= 5 {
+            out.push(B32[((acc >> (bits - 5)) & 31) as usize] as char);
+            bits -= 5;
+        }
+        acc &= (1 << bits) - 1;
+    }
+    let groups: Vec<&str> = (0..4).map(|i| &out[i * 4..i * 4 + 4]).collect();
+    format!("WREN-{}", groups.join("-"))
+}
+
+/// What Wren signs (with its relay key) so a phone that only knows the room
+/// can trust Wren's link key: HOST_LABEL + link public key (base64url).
+pub const HOST_LABEL: &str = "wren-host-v1\n";
+
+/// ECDSA P-256 / SHA-256 (r ‖ s) over HOST_LABEL + `host_pub` (phone/src/protocol.ts checks it).
+pub fn host_id_sig(relay_key: &SecretKey, host_pub: &str) -> String {
+    use p256::ecdsa::signature::Signer;
+    let sig: p256::ecdsa::Signature = p256::ecdsa::SigningKey::from(relay_key).sign(format!("{HOST_LABEL}{host_pub}").as_bytes());
+    b64(&sig.to_bytes())
+}
+
 /// The answer to the relay's challenge: ECDSA P-256 / SHA-256, r ‖ s (64 bytes).
 pub fn relay_proof(relay_key: &SecretKey, nonce: &str) -> String {
     use p256::ecdsa::signature::Signer;
@@ -208,6 +244,14 @@ mod tests {
         // A different nonce = different keys.
         let mut other = Channel::phone(&phone, &host.public_key(), &random::<16>(), &nh);
         assert!(other.recv.open(&h.send.seal(b"x")).is_err());
+    }
+
+    #[test]
+    fn wren_code_matches_the_relay() {
+        // Same vector as relay/test/core.test.ts.
+        let room = b64(&(0..16u8).map(|i| i.wrapping_mul(17)).collect::<Vec<_>>());
+        assert_eq!(wren_code(&room), "WREN-008J-4CT4-ANK7-F24S");
+        assert_eq!(wren_code("short"), "");
     }
 
     #[test]

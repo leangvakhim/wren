@@ -17,6 +17,14 @@
  * room = base64url(first 16 bytes of SHA-256(pub)); `c` = the relay's number
  * for a phone connection, `d` = an opaque string.
  *
+ * Names (the only thing the relay keeps): each Wren may claim one readable name
+ * (e.g. amber-falcon-42) so a phone that forgot Wren can find it again:
+ *   host  → relay  {t:"name", name}
+ *   relay → host   {t:"name", ok, name, why?}       why = "taken" | "invalid" | "busy"
+ * A Wren's fixed code (WREN-XXXX-XXXX-XXXX-XXXX) is its room's first 10 bytes in
+ * base32, so the phone can check that the room the relay gives it is the right one.
+ * `find(id)` turns a code or a name into a room (relay → phone page: /api/find).
+ *
  * Limits keep one user from crowding out the others: computers online, phones
  * per computer, computers per network address, new connections per minute,
  * and data per computer per day. The server's owner can block a room.
@@ -77,6 +85,145 @@ export const CLOSE = {
   tooBig: 4009,
 } as const;
 
+/** Crockford base32 (no I, L, O, U: easy to read and type). */
+const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/** A room's fixed code: WREN-XXXX-XXXX-XXXX-XXXX (first 10 bytes of the room). */
+export function codeOf(room: string): string {
+  const bytes = unb64url(room);
+  if (!bytes || bytes.length !== 16) return '';
+  let bits = 0;
+  let acc = 0;
+  let out = '';
+  for (const b of bytes.subarray(0, 10)) {
+    acc = (acc << 8) | b;
+    bits += 8;
+    while (bits >= 5) {
+      out += B32[(acc >> (bits - 5)) & 31];
+      bits -= 5;
+    }
+    acc &= (1 << bits) - 1;
+  }
+  return `WREN-${out.match(/.{4}/g)!.join('-')}`;
+}
+
+/** A typed code, cleaned up ("wren k3f9 qx7m…", O for 0, I/L for 1), or null if it isn't one. */
+export function parseCode(text: string): string | null {
+  let t = text.toUpperCase().replace(/[\s-]/g, '');
+  if (t.length === 20 && t.startsWith('WREN')) t = t.slice(4);
+  t = t.replace(/O/g, '0').replace(/[IL]/g, '1');
+  if (!/^[0-9A-HJKMNP-TV-Z]{16}$/.test(t)) return null;
+  return `WREN-${t.match(/.{4}/g)!.join('-')}`;
+}
+
+/** Readable names: 3-32 of a-z 0-9 and "-", not starting or ending with "-". */
+export const NAME_RE = /^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$/;
+const RESERVED = new Set(['wren', 'admin', 'administrator', 'root', 'support', 'help', 'api', 'www', 'remote', 'relay', 'official', 'security', 'anthropic', 'openai', 'google', 'claude', 'codex', 'antigravity', 'leangvakhim']);
+
+export function nameOk(name: string): boolean {
+  return NAME_RE.test(name) && !name.includes('--') && !RESERVED.has(name) && parseCode(name) === null;
+}
+
+export interface NameEntry {
+  room: string;
+  /** Last time that Wren connected (ms). */
+  seen: number;
+}
+
+/** How long a name stays when its Wren never comes back. */
+const NAME_KEEP_MS = 365 * 86_400_000;
+
+/**
+ * Names → rooms. Kept in memory; node.ts saves them to a file (`save` is
+ * called after each change). One name per room; a new name frees the old one.
+ */
+export class Names {
+  private byName = new Map<string, NameEntry>();
+  private byRoom = new Map<string, string>();
+  private byCode = new Map<string, string>();
+  /** Name changes per room today (against squatting). */
+  private changes = new Map<string, { day: number; n: number }>();
+  maxNames = 50_000;
+  maxChangesPerDay = 20;
+  save: (all: Record<string, NameEntry>) => void = () => {};
+  now: () => number = () => Date.now();
+
+  load(all: Record<string, NameEntry>) {
+    const now = this.now();
+    for (const [name, e] of Object.entries(all ?? {})) {
+      if (!nameOk(name) || !e || !ROOM_RE.test(e.room) || this.byRoom.has(e.room)) continue;
+      if (now - (Number(e.seen) || 0) > NAME_KEEP_MS) continue;
+      this.set(name, e.room, Number(e.seen) || now);
+    }
+  }
+
+  all(): Record<string, NameEntry> {
+    return Object.fromEntries(this.byName);
+  }
+
+  private set(name: string, room: string, seen: number) {
+    this.byName.set(name, { room, seen });
+    this.byRoom.set(room, name);
+    this.byCode.set(codeOf(room), room);
+  }
+
+  nameOf(room: string): string {
+    return this.byRoom.get(room) ?? '';
+  }
+
+  /** The room of a code or name ('' if unknown). Codes of online rooms come from `online`. */
+  find(id: string, online: Iterable<string> = []): string {
+    const code = parseCode(id);
+    if (code) {
+      const r = this.byCode.get(code);
+      if (r) return r;
+      for (const room of online) if (codeOf(room) === code) return room;
+      return '';
+    }
+    return this.byName.get(id.trim().toLowerCase())?.room ?? '';
+  }
+
+  /** The Wren of `room` connected: its name stays. */
+  touch(room: string) {
+    const name = this.byRoom.get(room);
+    if (!name) return;
+    const e = this.byName.get(name)!;
+    // Saved at most once a day per name (the date is all that matters).
+    if (this.now() - e.seen > 86_400_000) {
+      e.seen = this.now();
+      this.save(this.all());
+    }
+  }
+
+  /** Gives `room` the name, freeing its old one. */
+  claim(room: string, raw: unknown): { ok: true; name: string } | { ok: false; why: 'invalid' | 'taken' | 'busy'; name: string } {
+    const name = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!nameOk(name)) return { ok: false, why: 'invalid', name };
+    const owner = this.byName.get(name);
+    if (owner?.room === room) {
+      this.touch(room);
+      return { ok: true, name };
+    }
+    if (owner) {
+      // A name whose Wren hasn't connected for a year is free again.
+      if (this.now() - owner.seen <= NAME_KEEP_MS) return { ok: false, why: 'taken', name };
+      this.byName.delete(name);
+      this.byRoom.delete(owner.room);
+    }
+    const today = day(this.now());
+    const c = this.changes.get(room);
+    const n = c?.day === today ? c.n : 0;
+    if (n >= this.maxChangesPerDay || (!this.byRoom.has(room) && this.byName.size >= this.maxNames)) return { ok: false, why: 'busy', name };
+    this.changes.set(room, { day: today, n: n + 1 });
+    if (this.changes.size > 10_000) for (const [k, v] of this.changes) if (v.day !== today) this.changes.delete(k);
+    const old = this.byRoom.get(room);
+    if (old) this.byName.delete(old);
+    this.set(name, room, this.now());
+    this.save(this.all());
+    return { ok: true, name };
+  }
+}
+
 interface Room {
   host: Sock | null;
   address: string;
@@ -136,6 +283,10 @@ export class Relay {
   private nextPhone = 1;
   private limits: Limits;
   private blocked = new Set<string>();
+  /** Readable names of Wren copies (the only thing kept; see node.ts). */
+  readonly names = new Names();
+  /** Recent look-ups (/api/find) per address. */
+  private finds = new Map<string, number[]>();
   /** Data used today, per room (kept while the room is offline, so reconnecting doesn't reset it). */
   private usage = new Map<string, { day: number; bytes: number }>();
   /** Recent connection times per address. */
@@ -153,12 +304,39 @@ export class Relay {
     return { rooms: this.rooms.size, phones };
   }
 
-  /** Rooms the server's owner blocked (from a file, see node.ts). Online ones are closed. */
-  setBlocked(rooms: Iterable<string>) {
-    this.blocked = new Set([...rooms].filter((r) => ROOM_RE.test(r)));
-    for (const [id, r] of this.rooms) if (this.blocked.has(id)) r.host?.close(CLOSE.blocked, 'blocked on this relay');
+  /** Rooms the server's owner blocked (from a file, see node.ts): room ids, Wren ids
+   *  (WREN-…) or names. Online ones are closed. */
+  setBlocked(ids: Iterable<string>) {
+    this.blocked = new Set();
+    for (const raw of ids) {
+      const id = raw.trim();
+      if (ROOM_RE.test(id)) this.blocked.add(id);
+      else if (parseCode(id)) this.blocked.add(parseCode(id)!);
+      else if (id) this.blocked.add(id.toLowerCase());
+    }
+    for (const [id, r] of this.rooms) if (this.isBlocked(id)) r.host?.close(CLOSE.blocked, 'blocked on this relay');
   }
 
+  private isBlocked(room: string): boolean {
+    if (!this.blocked.size) return false;
+    const name = this.names.nameOf(room);
+    return this.blocked.has(room) || this.blocked.has(codeOf(room)) || (!!name && this.blocked.has(name));
+  }
+
+  /** A phone looks for its Wren by code or name. null = this address asks too often. */
+  find(id: string, address = ''): { room: string; code: string; name: string; online: boolean } | null | undefined {
+    if (address) {
+      const now = this.now();
+      const recent = (this.finds.get(address) ?? []).filter((t) => now - t < 60_000);
+      if (recent.length >= 20) return null;
+      recent.push(now);
+      this.finds.set(address, recent);
+      if (this.finds.size > 10_000) for (const [a, ts] of this.finds) if (!ts.some((t) => now - t < 60_000)) this.finds.delete(a);
+    }
+    const room = this.names.find(String(id).slice(0, 80), this.rooms.keys());
+    if (!room || this.isBlocked(room)) return undefined;
+    return { room, code: codeOf(room), name: this.names.nameOf(room), online: !!this.rooms.get(room)?.host };
+  }
   /** False (and the connection is refused) when one address connects too often. */
   allowConnect(address: string): boolean {
     const now = this.now();
@@ -219,7 +397,7 @@ export class Relay {
         const id = await checkProof(nonce, m.pub, m.sig);
         if (!id) return sock.close(CLOSE.badKey, 'proof not accepted');
         if (closed) return;
-        if (this.blocked.has(id)) return sock.close(CLOSE.blocked, 'blocked on this relay');
+        if (this.isBlocked(id)) return sock.close(CLOSE.blocked, 'blocked on this relay');
         if (this.overToday(id)) return sock.close(CLOSE.daily, 'daily limit reached');
         let r = this.rooms.get(id);
         if (!r) {
@@ -235,6 +413,7 @@ export class Relay {
         r.host = sock;
         r.address = address;
         room = id;
+        this.names.touch(id);
         sock.send(JSON.stringify({ t: 'ok', room: id }));
         for (const [c, p] of r.phones) {
           sock.send(JSON.stringify({ t: 'open', c }));
@@ -247,6 +426,10 @@ export class Relay {
       if (m.t === 'msg' && typeof m.c === 'number' && typeof m.d === 'string') {
         if (!this.spend(room, m.d.length)) return this.stopForToday(room);
         r.phones.get(m.c)?.send(JSON.stringify({ t: 'msg', d: m.d }));
+      } else if (m.t === 'name') {
+        const r = this.names.claim(room, m.name);
+        sock.send(JSON.stringify({ t: 'name', ...r }));
+        if (r.ok && this.isBlocked(room)) sock.close(CLOSE.blocked, 'blocked on this relay');
       } else if (m.t === 'kick' && typeof m.c === 'number') {
         const p = r.phones.get(m.c);
         r.phones.delete(m.c);

@@ -7,6 +7,12 @@ export interface Pairing {
   /** The computer's name, from Wren. */
   host: string;
   name: string;
+  /** Reconnecting with the Wren id and not done yet (not saved until Wren says "paired"). */
+  pending?: boolean;
+  /** The code that was typed (checked against Wren's answer); null when a name was typed. */
+  code?: string | null;
+  /** Wren's readable name and fixed code (to show in Settings). */
+  wren?: { name: string; code: string };
 }
 
 function db(): Promise<IDBDatabase> {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isIOS, link, pushSupported, setPush, standalone, unpair } from './link.svelte';
+  import { isIOS, link, pushSupported, request, setPush, standalone, unpair } from './link.svelte';
   import { setThemePref, themePref, type ThemePref } from './theme';
 
   let { onback, onfeedback }: { onback: () => void; onfeedback: () => void } = $props();
@@ -16,6 +16,27 @@
   let error = $state('');
   let saved = $state(false);
   let confirmForget = $state(false);
+  let idCopied = $state(false);
+  let faceError = $state('');
+
+  async function copyId() {
+    if (!link.wren) return;
+    try {
+      await navigator.clipboard.writeText(link.wren.code);
+      idCopied = true;
+      setTimeout(() => (idCopied = false), 2000);
+    } catch {}
+  }
+
+  async function setUpFace() {
+    faceError = '';
+    try {
+      // Wren shows the Face ID step (the lock screen) right away.
+      await request({ op: 'face_setup' });
+    } catch (e) {
+      faceError = (e as Error).message;
+    }
+  }
 
   async function save(enable: boolean) {
     saving = true;
@@ -86,6 +107,22 @@
     {#if error}<p class="err" role="alert">{error}</p>{/if}
   {/if}
 
+  {#if link.wren}
+    <h3>Getting back in</h3>
+    <p class="muted small">If this phone ever forgets Wren (cleared data, a new browser), open this page, tap <b>Reconnect with your Wren id</b> and type the id or the name, then your authenticator code{link.passkey ? ' or Face ID' : ''}.</p>
+    <div class="idcard card">
+      <span class="muted small">Wren id</span>
+      <span class="idrow"><code>{link.wren.code}</code><button class="ghost" onclick={copyId}>{idCopied ? '✓ Copied' : 'Copy'}</button></span>
+      {#if link.wren.name}<span class="muted small">Name: <code>{link.wren.name}</code></span>{/if}
+    </div>
+    {#if !link.passkey}
+      <button class="ghost" onclick={setUpFace}>Set up Face ID / fingerprint…</button>
+      {#if faceError}<p class="err" role="alert">{faceError}</p>{/if}
+    {:else}
+      <p class="ok small">✓ Face ID / fingerprint is set up on this phone.</p>
+    {/if}
+  {/if}
+
   <h3>Feedback</h3>
   <p class="muted small">Found a bug, missing something, or like how it works? Tell the maker of Wren.</p>
   <button class="ghost" onclick={onfeedback}>Send feedback…</button>
@@ -104,6 +141,9 @@
 </div>
 
 <style>
+  .idcard { gap: 4px; margin-bottom: 10px; }
+  .idrow { display: flex; align-items: center; gap: 8px; }
+  .idrow code { flex: 1; min-width: 0; font-family: var(--mono); font-size: 15px; overflow-wrap: anywhere; user-select: all; }
   .seg3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; padding: 3px; background: var(--surface-2); border-radius: 12px; }
   .seg3 button { border: 0; background: transparent; border-radius: 9px; min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: var(--muted); font-size: 14px; }
   .seg3 button.on { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }

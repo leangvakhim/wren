@@ -32,6 +32,9 @@ pub struct Device {
     /// Face ID / fingerprint: the phone's passkey for the relay's site.
     #[serde(default)]
     pub passkey: Option<Passkey>,
+    /// The phone was offered Face ID once (set up or "Not now").
+    #[serde(default)]
+    pub face_offered: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -90,6 +93,69 @@ pub struct Saved {
     /// Phones paired before rooms came from Wren's key had to be removed; say so once.
     #[serde(default)]
     pub repair_note: bool,
+    /// Wren's readable name on the relay (e.g. amber-falcon-42), so a phone that
+    /// forgot Wren can find it again. Generated once; the person can rename it.
+    #[serde(default)]
+    pub name: String,
+    /// Still the generated name: if another Wren has it, Wren picks another by itself.
+    #[serde(default = "yes")]
+    pub name_auto: bool,
+    /// A phone that forgot Wren may come back with the Wren id + the code / Face ID.
+    /// Turns off by itself after too many wrong codes.
+    #[serde(default = "yes")]
+    pub reconnect: bool,
+    /// When reconnecting was turned off by itself (ms; shown in the Phone window).
+    #[serde(default)]
+    pub reconnect_off_at: Option<u64>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+const ADJECTIVES: &[&str] = &[
+    "amber", "brave", "bright", "calm", "clever", "cosy", "crisp", "dusky", "eager", "early", "fair", "fleet", "gentle", "glad", "golden", "green", "happy", "hazel", "honey", "jolly",
+    "keen", "kind", "lively", "lucky", "mellow", "merry", "misty", "nimble", "noble", "plucky", "proud", "quick", "quiet", "rosy", "rusty", "sandy", "silver", "sleek", "snowy", "sunny",
+    "swift", "tidy", "warm", "wild", "witty", "zesty",
+];
+const BIRDS: &[&str] = &[
+    "finch", "robin", "sparrow", "swallow", "lark", "thrush", "falcon", "heron", "kestrel", "owl", "plover", "puffin", "raven", "starling", "swift", "tern", "warbler", "wagtail", "magpie",
+    "kingfisher", "nuthatch", "bunting", "linnet", "pipit", "oriole", "tanager", "petrel", "osprey", "egret", "dove", "jay", "crane", "ibis", "kite", "merlin", "siskin", "sandpiper", "curlew",
+];
+
+/// A new readable name like "amber-falcon-42".
+pub fn new_name() -> String {
+    loop {
+        let r = super::crypto::random::<4>();
+        let a = ADJECTIVES[usize::from(r[0]) % ADJECTIVES.len()];
+        let b = BIRDS[usize::from(r[1]) % BIRDS.len()];
+        let name = format!("{a}-{b}-{}", 10 + u16::from_be_bytes([r[2], r[3]]) % 90);
+        // (A few combinations are 16 letters long and would read as a Wren id code.)
+        if check_name(&name).is_ok() {
+            return name;
+        }
+    }
+}
+
+/// The rules the relay uses (relay/src/core.ts `nameOk`), so Wren can say what's wrong at once.
+pub fn check_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim().to_lowercase();
+    let len = name.chars().count();
+    if !(3..=32).contains(&len) {
+        return Err("Use 3 to 32 characters.".into());
+    }
+    if !name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err("Use only letters a-z, numbers and \"-\".".into());
+    }
+    if name.starts_with('-') || name.ends_with('-') || name.contains("--") {
+        return Err("A \"-\" can't be first, last or doubled.".into());
+    }
+    let compact: String = name.chars().filter(|c| *c != '-').collect();
+    let code_like = compact.len() == 16 || (compact.len() == 20 && compact.starts_with("wren"));
+    if code_like && compact.chars().all(|c| c.is_ascii_alphanumeric() && c != 'u') {
+        return Err("That looks like a Wren id code. Choose a name with words.".into());
+    }
+    Ok(name)
 }
 
 impl Saved {
@@ -107,6 +173,10 @@ impl Saved {
             totp: None,
             passkey_lock: false,
             repair_note: false,
+            name: new_name(),
+            name_auto: true,
+            reconnect: true,
+            reconnect_off_at: None,
         }
     }
 }
@@ -131,6 +201,10 @@ pub fn load(app_data: &Path) -> Saved {
                 s.relay_key = b64(&k);
                 k
             });
+            if s.name.is_empty() {
+                s.name = new_name();
+                s.name_auto = true;
+            }
             let room = room_of(&key);
             if s.room != room {
                 if !s.devices.is_empty() {
@@ -220,10 +294,23 @@ mod tests {
     }
 
     #[test]
+    fn names_follow_the_relays_rules() {
+        for _ in 0..2000 {
+            let n = new_name();
+            assert_eq!(check_name(&n).unwrap(), n);
+        }
+        assert_eq!(check_name("  Vakhim-Mac ").unwrap(), "vakhim-mac");
+        for bad in ["ab", "-ab", "ab-", "a--b", "a b", "café", &"x".repeat(33), "WREN-008J-4CT4-ANK7-F24S", "008j4ct4ank7f24s"] {
+            assert!(check_name(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn saved_file_is_private_and_reloads() {
         let dir = std::env::temp_dir().join(format!("wren-remote-{}", b64(&random::<6>())));
         let mut s = load(&dir);
         assert!(!s.enabled);
+        assert!(s.name_auto && s.reconnect && check_name(&s.name).is_ok());
         assert_eq!(s.room.len(), 22);
         assert_eq!(s.relay, relay_url());
         s.relay = "https://r.example".into();

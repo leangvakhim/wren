@@ -845,8 +845,14 @@ fn remote_totp_enable(remote: State<'_, remote::Remote>, code: String) -> Result
 }
 
 #[tauri::command]
-fn remote_totp_disable(remote: State<'_, remote::Remote>) -> remote::RemoteView {
-    remote.totp_disable()
+fn remote_set_reconnect(remote: State<'_, remote::Remote>, on: bool) -> remote::RemoteView {
+    remote.set_reconnect(on)
+}
+
+#[tauri::command]
+async fn remote_set_name(remote: State<'_, remote::Remote>, name: String) -> Result<remote::RemoteView, String> {
+    let r = remote.inner().clone();
+    r.set_name(&name).await
 }
 
 #[tauri::command]
@@ -1023,7 +1029,8 @@ pub fn run() {
             remote_configure,
             remote_totp_start,
             remote_totp_enable,
-            remote_totp_disable,
+            remote_set_reconnect,
+            remote_set_name,
             remote_set_passkey_lock,
             remote_reset_passkey,
             remote_pair,

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import Logo from '../../src/lib/Logo.svelte';
   import { PROVIDERS } from '../../src/lib/types';
-  import { boot, computerAway, deviceName, isIOS, link, pair, reconnectNow, request, sendVisible, standalone, unpair, usePairLink, watch } from './link.svelte';
+  import { boot, computerAway, deviceName, findWren, isIOS, link, pair, reconnect, reconnectNow, request, sendVisible, standalone, unpair, usePairLink, watch, type FoundWren } from './link.svelte';
   import Chat from './Chat.svelte';
   import NewTask from './NewTask.svelte';
   import Settings from './Settings.svelte';
@@ -78,6 +78,40 @@
     }
   }
 
+  // ---- reconnect with the Wren id ----
+  let showRe = $state(false);
+  let wrenId = $state('');
+  let finding = $state(false);
+  let reError = $state('');
+  let offline = $state<FoundWren | null>(null);
+
+  async function tryReconnect() {
+    finding = true;
+    reError = '';
+    offline = null;
+    try {
+      const f = await findWren(wrenId);
+      if (!f.online) {
+        offline = f;
+        return;
+      }
+      await reconnect(f, name);
+    } catch (e) {
+      reError = (e as Error).message;
+    } finally {
+      finding = false;
+    }
+  }
+
+  const DENIED: Record<string, string> = {
+    declined: 'Pairing was refused on the computer.',
+    removed: 'This phone was removed in Wren.',
+    unknown: 'This phone was removed in Wren.',
+    noreconnect: 'Reconnecting with the Wren id is turned off on that computer. Turn it on in Wren → Phone → Extra checks, or scan a new pairing code.',
+    mismatch: 'The computer that answered isn’t the one with that Wren id. Check the id and try again.',
+    busy: 'Other phones are reconnecting to that computer right now. Try again in a minute.',
+  };
+
   function tryPaste() {
     pasteError = usePairLink(pasted.trim()) ? '' : "That isn't a Wren pairing link. Copy it from Wren → Phone → Copy link.";
   }
@@ -122,11 +156,47 @@
       <Logo size={56} color="var(--accent-fill)" hole="var(--bg)" />
       <h1>wren</h1>
       {#if link.stage === 'denied'}
-        <p class="err">
-          {link.why === 'declined' ? 'Pairing was refused on the computer.' : link.why === 'removed' || link.why === 'unknown' ? 'This phone was removed in Wren.' : 'That pairing code was already used or has expired.'}
-        </p>
+        <p class="err">{DENIED[link.why] ?? 'That pairing code was already used or has expired.'}</p>
       {/if}
       <p>To use Wren from this phone, open Wren on your computer → <b>Phone</b> → <b>Show pairing code</b>, and scan the code with the camera.</p>
+      <div class="card recard">
+        {#if !showRe}
+          <b>Paired before?</b>
+          <span class="muted small">If this phone forgot Wren (cleared data, a new browser), get back in with your Wren id and your authenticator code.</span>
+          <button class="ghost reopen" onclick={() => (showRe = true)}>Reconnect with your Wren id</button>
+        {:else}
+          <form
+            onsubmit={(e) => {
+              e.preventDefault();
+              if (wrenId.trim() && !finding) tryReconnect();
+            }}
+          >
+            <label class="field">
+              <span>Wren id or name</span>
+              <input
+                bind:value={wrenId}
+                placeholder="WREN-XXXX-XXXX-XXXX-XXXX or amber-falcon-42"
+                autocomplete="off"
+                autocapitalize="off"
+                spellcheck="false"
+                enterkeyhint="go"
+                oninput={() => (reError = '')}
+              />
+              <small class="muted">On your computer: Wren → <b>Phone</b> → Connection.</small>
+            </label>
+            <label class="field">
+              <span>Name of this phone</span>
+              <input bind:value={name} maxlength="60" />
+            </label>
+            {#if offline}
+              <p class="tip" role="status">Found <b>{offline.name || offline.code}</b>, but that computer is asleep or Wren is closed. Open Wren there, then try again.</p>
+            {/if}
+            {#if reError}<p class="err" role="alert">{reError}</p>{/if}
+            <button class="primary big" type="submit" disabled={finding || !wrenId.trim()}>{finding ? 'Looking…' : offline ? 'Try again' : 'Continue'}</button>
+            <button class="linklike muted cancelre" type="button" onclick={() => { showRe = false; reError = ''; offline = null; }}>Cancel</button>
+          </form>
+        {/if}
+      </div>
       <details class="paste">
         <summary>Or paste the pairing link</summary>
         <p class="muted">Use this in an app added to the Home Screen: copy the link with “Copy link” in Wren and paste it here.</p>
@@ -157,10 +227,11 @@
       <h1>Allow on your computer</h1>
       <p>Wren is asking on your computer whether to allow <b>{name}</b>. Click <b>Allow</b> there.</p>
     </div>
-  {:else if link.stage === 'connecting' && !link.everReady}
+  {:else if (link.stage === 'connecting' || (link.stage === 'offline' && link.reconnecting)) && !link.everReady}
     <div class="center intro">
       <Logo size={56} color="var(--accent-fill)" hole="var(--bg)" />
-      <p>Connecting to Wren…</p>
+      <p>{link.stage === 'offline' && computerAway() ? 'That computer is asleep or Wren is closed. Waiting for it…' : 'Connecting to Wren…'}</p>
+      {#if link.reconnecting}<button class="linklike muted" onclick={unpair}>Cancel</button>{/if}
     </div>
   {:else if link.lock && link.stage === 'ready'}
     <Lock />

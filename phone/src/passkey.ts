@@ -36,6 +36,8 @@ export interface LockInfo {
   name: string;
   host: string;
   cred: string | null;
+  /** Coming back with the Wren id: any of this computer's phones' passkeys. */
+  creds?: string[];
 }
 
 /** Makes the passkey. Returns what Wren checks: credential id, raw public key, clientDataJSON, authenticatorData. */
@@ -79,7 +81,7 @@ export async function usePasskey(l: LockInfo) {
       publicKey: {
         challenge: buf(unb64(l.challenge)),
         rpId: l.rp,
-        allowCredentials: l.cred ? [{ type: 'public-key', id: buf(unb64(l.cred)) }] : [],
+        allowCredentials: (l.cred ? [l.cred] : (l.creds ?? [])).map((c) => ({ type: 'public-key' as const, id: buf(unb64(c)) })),
         userVerification: 'required',
         timeout: 60_000,
       },

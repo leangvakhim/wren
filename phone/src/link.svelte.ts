@@ -1,4 +1,4 @@
-import { b64, connect, newDeviceKey, parsePairFragment, random, unb64, type PairInfo } from './protocol';
+import { b64, connect, newDeviceKey, parsePairFragment, parseWrenId, random, unb64, type PairInfo } from './protocol';
 import { forgetPairing, loadPairing, savePairing, type Pairing } from './store';
 import type { FromWren, PhoneApp, PhoneLock, PhoneMsg, PhonePaneMeta, PhoneRequest, Uploaded } from '../../src/lib/remoteTypes';
 
@@ -37,7 +37,13 @@ export const link = $state<{
   lastSeen: number;
   /** Wren wants Face ID / the authenticator code / the computer's OK first. */
   lock: PhoneLock | null;
-}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false, lastSeen: readLastSeen(), lock: null });
+  /** This Wren's readable name and fixed code (Settings shows them for reconnecting). */
+  wren: { name: string; code: string } | null;
+  /** This phone has Face ID set up for Wren. */
+  passkey: boolean;
+  /** Coming back with the Wren id (until Wren says "paired"). */
+  reconnecting: boolean;
+}>({ stage: 'loading', why: '', host: '', version: '', vapid: '', pushKinds: [], app: null, panes: {}, offer: null, everReady: false, lastSeen: readLastSeen(), lock: null, wren: null, passkey: false, reconnecting: false });
 
 const LAST_SEEN = 'wren.lastSeen';
 function readLastSeen(): number {
@@ -99,8 +105,14 @@ export async function boot() {
     return;
   }
   if (offer) history.replaceState(null, '', location.pathname);
+  if (pairing?.pending) {
+    // A reconnect that never finished: start over.
+    await forgetPairing();
+    pairing = null;
+  }
   if (pairing) {
     link.host = pairing.host;
+    link.wren = pairing.wren ?? null;
     loop();
   } else {
     link.stage = 'unpaired';
@@ -127,6 +139,45 @@ export async function pair(name: string) {
   loop(offer.secret);
 }
 
+export interface FoundWren {
+  room: string;
+  code: string;
+  name: string;
+  online: boolean;
+  /** The code the person typed (null = they typed the name). */
+  typed: string | null;
+}
+
+/** Looks up a typed Wren id (code or name) on the relay. */
+export async function findWren(text: string): Promise<FoundWren> {
+  const id = parseWrenId(text);
+  if (!id) throw new Error('That isn’t a Wren id. It looks like WREN-XXXX-XXXX-XXXX-XXXX, or a name like amber-falcon-42.');
+  const q = 'code' in id ? id.code : id.name;
+  let res: Response;
+  try {
+    res = await fetch(`./api/find?id=${encodeURIComponent(q)}`, { cache: 'no-store' });
+  } catch {
+    throw new Error('Couldn’t reach Wren’s relay. Check this phone’s internet connection.');
+  }
+  if (res.status === 404) throw new Error(`No Wren has the id “${q}”. Check it on your computer: Wren → Phone → Connection.`);
+  if (res.status === 429) throw new Error('Too many tries from this network. Wait a minute and try again.');
+  if (!res.ok) throw new Error('The relay couldn’t look that up right now. Try again in a moment.');
+  const f = (await res.json()) as Omit<FoundWren, 'typed'>;
+  return { ...f, typed: 'code' in id ? id.code : null };
+}
+
+/** Come back to a Wren this phone forgot: the code / Face ID are asked next. */
+export async function reconnect(found: FoundWren, name: string) {
+  const key = await newDeviceKey();
+  const dev = 'ph-' + b64(random(12));
+  pairing = { room: found.room, hostKey: '', dev, key, host: '', name: name.trim() || deviceName(), pending: true, code: found.typed, wren: { name: found.name, code: found.code } };
+  link.wren = pairing.wren!;
+  link.reconnecting = true;
+  link.everReady = false;
+  link.why = '';
+  loop();
+}
+
 export async function unpair() {
   running = false;
   current?.close();
@@ -137,6 +188,8 @@ export async function unpair() {
   link.panes = {};
   link.everReady = false;
   link.lock = null;
+  link.reconnecting = false;
+  link.wren = null;
 }
 
 /** Keep a connection to Wren, reconnecting after drops (also when the page comes back). */
@@ -154,6 +207,8 @@ async function loop(secret?: string) {
       dev: p.dev,
       key: p.key,
       pair: pairSecret ? { secret: pairSecret, name: p.name } : undefined,
+      re: p.pending ? { name: p.name, room: p.room, code: p.code ?? null } : undefined,
+      onident: (k) => (p.hostKey = k),
       onstate: (s, why) => {
         if (s === 'denied') denied = true;
         if (s === 'offline' && link.stage === 'denied') return;
@@ -178,6 +233,7 @@ async function loop(secret?: string) {
       link.stage = 'denied';
       if (!pairSecret) await forgetPairing();
       pairing = null;
+      link.reconnecting = false;
       return;
     }
     // Paired: later connections don't need (or have) the secret.
@@ -212,6 +268,20 @@ async function onMessage(raw: Record<string, unknown>) {
       link.app = null;
       link.panes = {};
       break;
+    case 'paired':
+      // Back in with the Wren id: from now on this phone is paired (saved).
+      if (pairing) {
+        pairing.pending = false;
+        pairing.code = null;
+        pairing.dev = m.device.id;
+        pairing.name = m.device.name;
+        pairing.host = m.host;
+        await savePairing(pairing);
+      }
+      link.host = m.host;
+      link.passkey = m.passkey;
+      link.reconnecting = false;
+      break;
     case 'unlocked':
       link.lock = null;
       sendVisible();
@@ -224,8 +294,11 @@ async function onMessage(raw: Record<string, unknown>) {
       link.vapid = m.vapid;
       link.pushKinds = m.push_kinds ?? [];
       link.everReady = true;
-      if (pairing && (!pairing.host || pairing.host !== m.host)) {
+      link.passkey = !!m.passkey;
+      if (m.wren) link.wren = m.wren;
+      if (pairing && !pairing.pending && (!pairing.host || pairing.host !== m.host || (m.wren && pairing.wren?.name !== m.wren.name))) {
         pairing.host = m.host;
+        if (m.wren) pairing.wren = m.wren;
         await savePairing(pairing);
       }
       sendVisible();
