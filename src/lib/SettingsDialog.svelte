@@ -3,6 +3,7 @@
   import { saveSettings, settings, type OnLimit } from './settings.svelte';
   import { checkForUpdate, updater } from './updater.svelte';
   import { notifyState, testNotification } from './notify.svelte';
+  import { openFeedback } from './feedback.svelte';
   import { PROVIDERS, type Provider } from './types';
 
   let { open = $bindable(false), installed }: { open: boolean; installed: Partial<Record<Provider, string | null>> } = $props();
@@ -161,6 +162,15 @@
       full output of commands it ran before. Applies the next time a pane starts Codex. Chats Wren made earlier stay in
       Codex's history.
     </p>
+  </section>
+
+  <section>
+    <h3>Feedback</h3>
+    <p class="note first">
+      Found a bug, missing something, or like how it works? Tell the maker of Wren. It helps decide what the next version
+      improves.
+    </p>
+    <button class="ghost" onclick={() => { open = false; openFeedback(); }}>Send feedback…</button>
   </section>
 
   <section>

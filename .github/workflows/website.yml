@@ -8,6 +8,8 @@
 #   - you press "Run workflow" (Actions → Website).
 # The upload only happens when the repository variable WEBSITE_DEPLOY is 'true';
 # otherwise the site is only built (a check that it still builds).
+# The feedback receiver (website/feedback) is tested on every run and uploaded
+# when FEEDBACK_DEPLOY is 'true' (set-up: website/deploy.md, Part 9).
 name: Website
 
 on:
@@ -40,6 +42,9 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 24
+
+      - name: Test the feedback receiver
+        run: python3 -m unittest discover -s website/feedback -v
 
       - name: Build
         id: build
@@ -84,4 +89,46 @@ jobs:
             sleep 5
           done
           echo "::error::$url doesn't show v$VERSION (or /releases/ failed). On the server: sudo tail -n 20 /var/log/nginx/error.log"
+          exit 1
+
+      - name: Upload the feedback receiver
+        if: vars.FEEDBACK_DEPLOY == 'true'
+        env:
+          FEEDBACK_SSH_KEY: ${{ secrets.FEEDBACK_SSH_KEY }}
+          WEBSITE_KNOWN_HOSTS: ${{ secrets.WEBSITE_KNOWN_HOSTS }}
+          WEBSITE_HOST: ${{ vars.WEBSITE_HOST }}
+          WEBSITE_PORT: ${{ vars.WEBSITE_PORT }}
+        run: |
+          if [ -z "$FEEDBACK_SSH_KEY" ] || [ -z "$WEBSITE_KNOWN_HOSTS" ] || [ -z "$WEBSITE_HOST" ]; then
+            echo "::error::Set FEEDBACK_SSH_KEY, WEBSITE_KNOWN_HOSTS (secrets) and WEBSITE_HOST (variable). See website/deploy.md, Part 9."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$FEEDBACK_SSH_KEY" > ~/.ssh/feedback_key
+          chmod 600 ~/.ssh/feedback_key
+          printf '%s\n' "$WEBSITE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          mkdir -p "$RUNNER_TEMP/feedback"
+          cp website/feedback/wren_feedback.py "$RUNNER_TEMP/feedback/"
+          # The server only lets this key run rrsync into /opt/wren-feedback/app (write-only);
+          # a changed file there restarts the receiver (wren-feedback-update.path).
+          rsync -rlcz --delete --delay-updates --chmod=D755,F644 \
+            -e "ssh -i $HOME/.ssh/feedback_key -p ${WEBSITE_PORT:-22} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes" \
+            "$RUNNER_TEMP/feedback/" "wren-fb-deploy@${WEBSITE_HOST}:"
+          rm -f ~/.ssh/feedback_key
+
+      - name: Check the feedback receiver
+        if: vars.FEEDBACK_DEPLOY == 'true'
+        env:
+          WEBSITE_URL: ${{ vars.WEBSITE_URL }}
+        run: |
+          url="${WEBSITE_URL:-https://wren.leangvakhim.com}/api/feedback"
+          for _ in 1 2 3 4 5 6; do
+            # An empty message without Wren's header is turned away by the receiver itself.
+            if curl -sS -X POST -H 'Content-Type: application/json' --data '{}' "$url" | grep -q 'only takes feedback from Wren'; then
+              echo "Live: $url answers"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::$url doesn't answer. On the server: sudo journalctl -u wren-feedback -n 30 --no-pager"
           exit 1

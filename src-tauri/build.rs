@@ -85,6 +85,8 @@ const COMMANDS: &[&str] = &[
     "remote_rename_device",
     "remote_send",
     "remote_push",
+    "feedback_info",
+    "send_feedback",
 ];
 
 fn main() {

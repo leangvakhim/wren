@@ -302,6 +302,20 @@ async function run(conn: number, c: Conn, r: PhoneRequest): Promise<unknown> {
     }
     case 'models':
       return invoke<ModelInfo[]>('list_models', { provider: r.provider, accountId: r.accountId });
+    case 'feedback_info':
+      return invoke('feedback_info');
+    case 'feedback':
+      return invoke<string>('send_feedback', {
+        report: {
+          kind: String(r.kind),
+          rating: typeof r.rating === 'number' ? r.rating : null,
+          message: String(r.message ?? ''),
+          email: String(r.email ?? '').trim() || null,
+          includeDiagnostics: !!r.includeDiagnostics,
+          files: (r.files ?? []).slice(0, 5).map((f) => String(f.path)),
+          fromPhone: String(r.device ?? '').slice(0, 80) || 'phone',
+        },
+      });
     default:
       throw new Error('Wren on the computer is older than this phone page. Update Wren.');
   }

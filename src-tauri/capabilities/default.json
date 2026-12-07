@@ -92,6 +92,8 @@
     "allow-remote-remove-device",
     "allow-remote-rename-device",
     "allow-remote-send",
-    "allow-remote-push"
+    "allow-remote-push",
+    "allow-feedback-info",
+    "allow-send-feedback"
   ]
 }

@@ -9,6 +9,9 @@
   import UsageDialog from '$lib/UsageDialog.svelte';
   import Sidebar from '$lib/Sidebar.svelte';
   import PhoneDialog from '$lib/PhoneDialog.svelte';
+  import FeedbackDialog from '$lib/FeedbackDialog.svelte';
+  import { openFeedback } from '$lib/feedback.svelte';
+  import { listen } from '@tauri-apps/api/event';
   import { history, loadHistory } from '$lib/history.svelte';
   import { accounts, bestAccountId, checkAll, isUsable, loadAccounts } from '$lib/accounts.svelte';
   import { answerPhone, remote, scheduleApp, startRemote } from '$lib/remote.svelte';
@@ -126,6 +129,12 @@
         c.accountId = bestAccountId(c.provider);
       }
     }
+  });
+
+  // Help → Send Feedback… in the macOS menu bar.
+  onMount(() => {
+    const off = listen('wren://feedback', () => openFeedback());
+    return () => void off.then((f) => f());
   });
 
   onMount(async () => {
@@ -258,6 +267,11 @@
       </button>
     {/if}
 
+    <button class="ghost" onclick={openFeedback} title="Tell the maker of Wren what works, what doesn't, and what you'd like next">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /><path d="M8.5 12h.01M12 12h.01M15.5 12h.01" /></svg>
+      Feedback
+    </button>
+
     <button class="ghost" onclick={() => (showUsage = true)}>
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
       Usage
@@ -329,6 +343,7 @@
 
 <AccountsDialog bind:open={showAccounts} {installed} />
 <PhoneDialog bind:open={showPhone} />
+<FeedbackDialog />
 
 <dialog class="upd" bind:this={askDlg} aria-labelledby="ask-title" oncancel={(e) => e.preventDefault()}>
   {#if ask}

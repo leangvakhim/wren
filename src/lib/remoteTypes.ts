@@ -170,6 +170,10 @@ export type PhoneRequest =
   | { op: 'limit'; slot: number; action: 'switch' | 'continue' | 'cancel' | 'dismiss'; accountId?: string }
   | { op: 'new_task'; config: NewTask; text: string; files?: Uploaded[] }
   | { op: 'open_chat'; convId: string }
-  | { op: 'models'; provider: Provider; accountId: string };
+  | { op: 'models'; provider: Provider; accountId: string }
+  /** The technical info the feedback form shows (the computer's Wren, system and CLIs). */
+  | { op: 'feedback_info' }
+  /** Feedback to Wren's maker, sent by Wren on the computer. `device` = e.g. "iPhone · Safari". */
+  | { op: 'feedback'; kind: 'bug' | 'idea' | 'other'; rating: number | null; message: string; email: string; includeDiagnostics: boolean; files?: Uploaded[]; device: string };
 
 export type ModelList = ModelInfo[];

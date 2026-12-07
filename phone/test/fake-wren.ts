@@ -149,6 +149,15 @@ async function onReq(c: number, r: Record<string, unknown>) {
       await sendApp(c, app());
       return reply({ slot: 2 });
     }
+    case 'upload': {
+      const name = r.name as string;
+      const mime = /\.png$/i.test(name) ? 'image/png' : /\.txt$/i.test(name) ? 'text/plain' : 'application/octet-stream';
+      return reply(r.last ? { path: `/data/attachments/x/${name}`, name, size: r.size, mime, kind: mime.startsWith('image/') ? 'image' : 'file' } : null);
+    }
+    case 'feedback_info':
+      return reply({ app: '0.2.9', os: 'macOS 27.2.1 (arm64)', clis: { agy: null, claude: '2.1.310 (Claude Code)', codex: 'codex-cli 0.171.0', gh: null } });
+    case 'feedback':
+      return reply('20261207-120000-abc123');
     default:
       return reply();
   }

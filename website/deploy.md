@@ -34,6 +34,7 @@ Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in 
 - [ ] Part 6: first deploy, site checked
 - [ ] Part 7: (read once) updating the site and releasing Wren
 - [ ] Part 8 (later): Cloudflare proxy
+- [ ] Part 9: feedback inbox (for Wren's Feedback button)
 
 ---
 
@@ -47,7 +48,10 @@ Time needed: about 30 minutes. Sitelet keeps running the whole time; nothing in 
 | `website/build.mjs` | Builds `website/dist/`: fills in the latest version, the download links and the release list from `CHANGELOG.md` and GitHub |
 | `website/deploy/setup-server.sh` | One-time server setup (Part 4) |
 | `website/deploy/nginx/wren-site.conf` | The Nginx site the setup script installs |
-| `.github/workflows/website.yml` | Builds and uploads the site (Parts 5–7) |
+| `.github/workflows/website.yml` | Builds and uploads the site (Parts 5–7) and the feedback receiver (Part 9) |
+| `website/feedback/wren_feedback.py` | The feedback receiver behind `/api/feedback` (Part 9), with its tests |
+| `website/deploy/setup-feedback.sh` | One-time setup of the feedback inbox (Part 9) |
+| `website/deploy/systemd/`, `website/deploy/nginx/wren-feedback.conf` | Its service and Nginx address, installed by that script |
 | `CHANGELOG.md` | Now also gives each release a title and New / Improved / Fixed groups (format at the top of the file) |
 
 > From now on the real website is `website/src/`. The files in `designs/` stay as drafts. If you change a design in Wren's Design mode, ask for the same change in `website/src/` too, or copy it over.
@@ -325,6 +329,116 @@ Deploys keep working: GitHub connects to the IP (`WEBSITE_HOST`), not through Cl
 
 ---
 
+## Part 9 — Feedback inbox
+
+Wren's **Feedback** button sends messages to `https://wren.leangvakhim.com/api/feedback`. A small receiver on the server (Python, nothing to install) saves each message and turns it into an **issue in a private GitHub repo**, `leangvakhim/wren-feedback`. Screenshots are committed to that repo and shown in the issue. You read feedback there and close issues when they're handled.
+
+| | |
+|---|---|
+| Receiver | `/opt/wren-feedback/app/wren_feedback.py`, service `wren-feedback` on `127.0.0.1:8790` (a throw-away system user that can only write its own spool folder) |
+| Token | `/etc/wren-feedback/env`, readable by root only. It only reaches the feedback repo. |
+| Spool | `/var/lib/wren-feedback/spool`. Messages wait here while GitHub can't be reached, and are retried automatically. |
+| Limits | 5 messages per visitor per 10 minutes, 200 per day in total, 10 MB of files per message. Only pictures, PDFs, text and zip files. |
+| Safety | It refuses to deliver if the repo is ever public. It never keeps IP addresses. Messages are shown as plain text, so nobody can @mention people or embed pictures through them. |
+| Updates | GitHub Actions uploads new versions with its own key, which can only write into `/opt/wren-feedback/app`. The service restarts by itself, but only if the new file is valid Python. |
+
+Time needed: about 20 minutes. The website and Sitelet keep running the whole time.
+
+### 9.1 Create the private repo and a token (GitHub, in the browser)
+
+1. <https://github.com/new> → Owner **leangvakhim**, name **`wren-feedback`**, **Private**, tick **Add a README file** → **Create repository**.
+2. <https://github.com/settings/personal-access-tokens/new> (fine-grained token):
+   - **Token name**: `wren-feedback server`
+   - **Expiration**: 1 year. Put a reminder in your calendar; renewing is in 9.7.
+   - **Repository access**: **Only select repositories** → `leangvakhim/wren-feedback`
+   - **Permissions** → Repository permissions: **Contents: Read and write**, **Issues: Read and write** (Metadata: Read-only is added by itself)
+   - **Generate token**. Copy the `github_pat_…` value and keep this tab open until 9.4.
+
+> **Notifications:** the issues are created with *your* token, so GitHub shows them as opened by you, and **GitHub never notifies you about your own issues**. To see new feedback, open <https://github.com/leangvakhim/wren-feedback/issues> or the GitHub mobile app. For an email per message, make a free second GitHub account (e.g. `wren-feedback-bot`), invite it to the repo as a collaborator (Write), make a **classic** token for it with only the `repo` scope (fine-grained tokens can't reach repos you were invited to), and use that token in 9.4 instead. Then **Watch → All Activity** on the repo with your own account.
+
+### 9.2 💻 Copy the new files to the server
+
+```bash
+# 💻 Mac, in the Wren folder
+scp -r website/deploy website/feedback vakhim@169.58.206.89:~/wren/website/
+ssh vakhim@169.58.206.89 'ls ~/wren/website/deploy ~/wren/website/feedback'
+```
+
+✅ `nginx  setup-feedback.sh  setup-server.sh  systemd` and `test_wren_feedback.py  wren_feedback.py`
+
+### 9.3 🖥️ Update the website's Nginx file (once)
+
+The site's Nginx file now has one extra line that switches `/api/feedback` on when the inbox exists:
+
+```bash
+cd ~/wren
+sudo bash website/deploy/setup-server.sh wren.leangvakhim.com YOUR_EMAIL
+```
+
+(Add `--cloudflare-proxy` before the domain if the record is orange.) It keeps the certificate and the website's upload key, so nothing changes on GitHub. ✅ It ends with **`==> Done`** as before.
+
+### 9.4 🖥️ Set up the inbox
+
+```bash
+cd ~/wren
+sudo bash website/deploy/setup-feedback.sh --send-test wren.leangvakhim.com leangvakhim/wren-feedback
+```
+
+(Orange Cloudflare record? Add `--cloudflare-proxy` too, so the limits count each visitor instead of each Cloudflare server.)
+
+It asks for the token: paste the `github_pat_…` value from 9.1 and press Enter. Nothing shows while you paste. Then it goes through five steps:
+
+1. **Token**: checks that GitHub accepts it and that the repo is **private**, then saves it (root only).
+2. **Receiver**: installs it and starts the service `wren-feedback`.
+3. **Nginx**: adds `https://wren.leangvakhim.com/api/feedback` and checks it answers.
+4. **Upload key for GitHub**: like the website's, but it can only write new versions of the receiver.
+5. **Test message** (because of `--send-test`): sends one and waits until it's an issue.
+
+✅ It ends with **`==> Done. Now add these on GitHub`**, a **private key** between dashed lines, and **`FEEDBACK_DEPLOY = true`**. On GitHub, <https://github.com/leangvakhim/wren-feedback/issues> shows **"Feedback: Test from setup-feedback.sh…"** with the labels `other` and `rating: 5`. Close it.
+
+Now close the token tab from 9.1. The token only lives on the server.
+
+❌ **`GitHub doesn't accept this token`**: copied wrong or expired. Run again with `--new-token`.
+❌ **`The token can't see leangvakhim/wren-feedback`**: the repo name is different, or the token's *Repository access* doesn't include it.
+❌ **`… is PUBLIC`**: GitHub → the repo → Settings → Danger Zone → **Change visibility** → Private, then run again.
+❌ **`The website's Nginx file is older…`**: do 9.3 first.
+❌ **`The test message is still waiting`**: usually the token lacks *Issues* or *Contents: Read and write*. Make a new token and run again with `--new-token --send-test`. Details: `sudo journalctl -u wren-feedback -n 30 --no-pager`.
+
+### 9.5 Add the key on GitHub
+
+<https://github.com/leangvakhim/wren> → **Settings** → **Secrets and variables** → **Actions**:
+
+| Tab | Name | Value |
+|---|---|---|
+| Secrets | `FEEDBACK_SSH_KEY` | The whole private key from 9.4, from `-----BEGIN OPENSSH PRIVATE KEY-----` to `-----END OPENSSH PRIVATE KEY-----` |
+| Variables | `FEEDBACK_DEPLOY` | `true` (add it last) |
+
+`WEBSITE_KNOWN_HOSTS` and `WEBSITE_HOST` from Part 5 are used too. Then **Actions** → **Website** → **Run workflow**. ✅ Green steps, including **Test the feedback receiver**, **Upload the feedback receiver** and **Check the feedback receiver** (`Live: https://wren.leangvakhim.com/api/feedback answers`).
+
+### 9.6 Check it from Wren
+
+Wren 0.2.9 is the first version with the Feedback button. To try it before releasing, run Wren from source on the Mac (`npm run tauri dev`). It sends to the real inbox. Click **Feedback** at the top, write a test message, paste a screenshot, **Send feedback**. ✅ "Thank you! Your feedback was sent." and a new issue with the screenshot. Then tell Claude it works, so 0.2.9 can be released.
+
+### 9.7 Everyday
+
+- **Reading**: the repo's **Issues** tab. Filter with the labels `bug`, `idea`, `other`, `rating: 1` … `rating: 5`, `from: phone`. Close an issue when it's done; mention the fix in `CHANGELOG.md`.
+- **Replying**: if the sender left an email, it's in the issue under **Reply to**. Answer from your own mail.
+- **Renewing the token** (before it expires): make a new one as in 9.1, then 🖥️ `sudo bash website/deploy/setup-feedback.sh --new-token wren.leangvakhim.com leangvakhim/wren-feedback`. While the token is expired, messages wait in the spool and are delivered once the new token is in.
+- **Status**: 🖥️ `sudo systemctl status wren-feedback` and `sudo journalctl -u wren-feedback -n 30 --no-pager` (ids and counts only, never message text). Waiting messages: `sudo ls /var/lib/wren-feedback/spool`.
+- **New receiver versions** arrive with a normal `git push` (website workflow). If a new file can't load, the old one keeps running, and the run is red.
+
+**Turning the inbox off:**
+
+```bash
+# 🖥️ Server
+sudo systemctl disable --now wren-feedback wren-feedback-update.path
+sudo rm /etc/nginx/snippets/wren-feedback.conf && sudo nginx -t && sudo systemctl reload nginx
+```
+
+Then set `FEEDBACK_DEPLOY` to `false` on GitHub. Wren's Feedback button then says that feedback isn't set up. To remove everything: also `sudo rm -rf /opt/wren-feedback /etc/wren-feedback /etc/systemd/system/wren-feedback*` and `sudo userdel -r wren-fb-deploy`.
+
+---
+
 ## Taking the website down (if you ever need to)
 
 ```bash
@@ -358,6 +472,10 @@ Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in C
 | Sitelet stopped working after Part 4 | 🖥️ `sudo nginx -t`. If it points at `wren-site`, remove that file (see "Taking the website down", first two lines) and tell Claude the error. |
 | **Error 526** (orange cloud) | The certificate on the server is missing or expired: `sudo certbot renew`, then `sudo certbot certificates`. |
 | **Too many redirects** (orange cloud) | Cloudflare SSL is on Flexible. Set **Full (strict)** (Part 8 step 1). |
+| Wren: **"Feedback isn't set up on wren.leangvakhim.com yet"** | `/api/feedback` isn't there: do Part 9 (9.3 and 9.4). |
+| Wren: **"The feedback server … isn't answering"** | 🖥️ `sudo systemctl status wren-feedback`, then `sudo systemctl restart wren-feedback`. Messages already received are safe in the spool. |
+| Actions: `Set FEEDBACK_SSH_KEY …` | A secret or variable from 9.5 is missing. |
+| Actions: **Check the feedback receiver** fails after an upload | The new receiver didn't start. 🖥️ `sudo journalctl -u wren-feedback-update -u wren-feedback -n 30 --no-pager`. |
 | The site shows an old Wren version | The release is still a draft (a build failed: **Actions → CI**, fix it, **Re-run failed jobs**), or run **Actions → Website → Run workflow**. |
 
 ---
@@ -370,4 +488,5 @@ Then set `WEBSITE_DEPLOY` to `false` on GitHub and delete the `wren` record in C
 - [ ] <https://sitelet.leangvakhim.com/admin/> still works
 - [ ] GitHub → Actions → **Website**: the last run is green, including **Upload** and **Check**
 - [ ] The private key from Part 4 is only in GitHub's secrets, nowhere else
+- [ ] (Part 9) A test message became an issue in `leangvakhim/wren-feedback`, and **Website** runs show the feedback steps green
 - [ ] Tell Claude it's live, so task 13 in `AGENTS-local.md` can be marked `done`

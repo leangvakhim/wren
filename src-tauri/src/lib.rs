@@ -3,6 +3,7 @@ mod attachments;
 mod browser;
 mod designs;
 mod events;
+mod feedback;
 mod folders;
 mod github;
 mod handoff;
@@ -747,6 +748,20 @@ fn cancel_login(logins: State<'_, LoginManager>, login_id: String) {
     logins.cancel(&login_id)
 }
 
+// ---------------- feedback ----------------
+
+/// What the feedback form shows (and sends unless unticked).
+#[tauri::command]
+async fn feedback_info() -> feedback::Diagnostics {
+    feedback::diagnostics().await
+}
+
+/// Sends feedback to the receiver on Wren's website; returns its id.
+#[tauri::command]
+async fn send_feedback(store: State<'_, attachments::Store>, report: feedback::Report) -> Result<String, String> {
+    feedback::send(&store, report, &feedback::endpoint()).await
+}
+
 // ---------------- phone link ----------------
 
 #[tauri::command]
@@ -795,6 +810,25 @@ fn remote_push(remote: State<'_, remote::Remote>, kind: String, title: String, b
     remote.push(&kind, &title, &body, &tag)
 }
 
+/// macOS menu bar: Help → Send Feedback… (Windows and Linux windows have no
+/// menu bar; the top bar's Feedback button is there).
+#[cfg(target_os = "macos")]
+fn add_feedback_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::Emitter;
+    use tauri::menu::{HELP_SUBMENU_ID, Menu, MenuItem, MenuItemKind};
+    let menu = Menu::default(app)?;
+    if let Some(MenuItemKind::Submenu(help)) = menu.get(HELP_SUBMENU_ID) {
+        help.append(&MenuItem::with_id(app, "send-feedback", "Send Feedback…", true, None::<&str>)?)?;
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id() == "send-feedback" {
+            let _ = app.emit_to("main", "wren://feedback", ());
+        }
+    });
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
@@ -818,6 +852,8 @@ pub fn run() {
             app.state::<Manager>().set_attach_dir(store.dir().to_string_lossy().to_string());
             app.state::<Manager>().set_browser_dir(data.join("browser-ai").to_string_lossy().to_string());
             app.manage(store);
+            #[cfg(target_os = "macos")]
+            add_feedback_menu(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -901,7 +937,9 @@ pub fn run() {
             remote_remove_device,
             remote_rename_device,
             remote_send,
-            remote_push
+            remote_push,
+            feedback_info,
+            send_feedback
         ])
         .build(tauri::generate_context!())
         .expect("error while building Wren");

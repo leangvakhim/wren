@@ -222,6 +222,17 @@ the release notes from `CHANGELOG.md` and the latest **published** release in `l
 `CHANGELOG.md`, and after every release. Server setup, secrets and
 everyday use: [website/deploy.md](website/deploy.md).
 
+### Feedback inbox
+
+The **Feedback** button (top bar, Settings, macOS Help menu, phone page) posts
+to `https://wren.leangvakhim.com/api/feedback`. The receiver,
+`website/feedback/wren_feedback.py` (Python standard library only), checks
+each message, saves it to a spool on the server and turns it into an issue in
+the **private** repo `leangvakhim/wren-feedback` (screenshots are committed
+there and linked). It never delivers to a public repo and stores no IP
+addresses. Tests: `python3 -m unittest discover -s website/feedback`.
+Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inbox).
+
 ## Using Wren
 
 - **1 / 2 / 3 / 4** in the top bar sets how many conversations are shown.
@@ -336,8 +347,11 @@ everyday use: [website/deploy.md](website/deploy.md).
 
 ## Privacy
 
-- Wren has no server. Its settings and conversation history stay in its app
-  data folder on your computer (shown in the Privacy window).
+- Wren sends nothing to its maker by itself. Its settings and conversation
+  history stay in its app data folder on your computer (shown in the Privacy
+  window). Only **Feedback** sends something, and only what its form shows: the
+  message, the files you add, an optional email and (unless unticked) the Wren,
+  system and CLI versions.
 - The phone link (off by default) goes through a relay **you** run. Messages
   are end-to-end encrypted between Wren and your phone; the relay only passes
   them along. Push notifications are encrypted for your phone's browser too.

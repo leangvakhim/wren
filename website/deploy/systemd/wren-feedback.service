@@ -1,0 +1,50 @@
+# Wren's feedback receiver (website/feedback/wren_feedback.py).
+# Installed by website/deploy/setup-feedback.sh as /etc/systemd/system/wren-feedback.service.
+#
+# - Listens on 127.0.0.1:8790 only; Nginx passes https://<site>/api/feedback to it.
+# - Runs as a throw-away system user (DynamicUser) that can write nothing but its
+#   spool folder /var/lib/wren-feedback.
+# - The GitHub token comes from /etc/wren-feedback/env (root only, read by systemd).
+[Unit]
+Description=Wren feedback receiver
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/wren-feedback/app/wren_feedback.py
+EnvironmentFile=/etc/wren-feedback/env
+Environment=WREN_FEEDBACK_PORT=8790 WREN_FEEDBACK_SPOOL=/var/lib/wren-feedback/spool PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Restart=always
+RestartSec=3
+
+DynamicUser=yes
+StateDirectory=wren-feedback
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

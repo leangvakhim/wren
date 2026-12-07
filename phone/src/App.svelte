@@ -6,9 +6,10 @@
   import Chat from './Chat.svelte';
   import NewTask from './NewTask.svelte';
   import Settings from './Settings.svelte';
+  import Feedback from './Feedback.svelte';
   import { ago, folderOf, paneState } from './util';
 
-  type View = { kind: 'home' } | { kind: 'pane'; slot: number } | { kind: 'new' } | { kind: 'chats' } | { kind: 'settings' };
+  type View = { kind: 'home' } | { kind: 'pane'; slot: number } | { kind: 'new' } | { kind: 'chats' } | { kind: 'settings' } | { kind: 'feedback' };
   let view = $state<View>({ kind: 'home' });
   let name = $state(deviceName());
   let pasted = $state('');
@@ -134,7 +135,9 @@
     {:else if view.kind === 'new'}
       <NewTask onback={() => go({ kind: 'home' })} onstarted={(slot) => go({ kind: 'pane', slot })} />
     {:else if view.kind === 'settings'}
-      <Settings onback={() => go({ kind: 'home' })} />
+      <Settings onback={() => go({ kind: 'home' })} onfeedback={() => go({ kind: 'feedback' })} />
+    {:else if view.kind === 'feedback'}
+      <Feedback onback={() => go({ kind: 'settings' })} />
     {:else}
       <header class="top">
         <Logo size={26} color="var(--accent-fill)" hole="var(--bg)" />

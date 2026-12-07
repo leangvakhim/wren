@@ -158,9 +158,10 @@ chown "$WEB_USER:$WEB_USER" "$AUTH"
 chmod 600 "$AUTH"
 
 KNOWN_HOSTS="$(for f in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do
-  [ -f "$f" ] && printf '%s %s\n' "$PUBLIC_IP" "$(cut -d' ' -f1,2 "$f")"
+  if [ -f "$f" ]; then printf '%s %s\n' "$PUBLIC_IP" "$(cut -d' ' -f1,2 "$f")"; fi
 done)"
-SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2; exit}')"
+# sshd -T can fail (e.g. Ubuntu 24.04 starts sshd on demand); the port is only a hint, so never stop here.
+SSH_PORT="$(sshd -T 2>/dev/null | awk '$1 == "port" {p = $2} END {print p}' || true)"
 
 say "Done. Now add these on GitHub (deploy.md Part 5)"
 echo "https://github.com/leangvakhim/wren → Settings → Secrets and variables → Actions"

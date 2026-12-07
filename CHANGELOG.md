@@ -23,6 +23,20 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.2.9
+
+**Send feedback.** Tell the maker of Wren what works, what doesn't, and what
+you'd like next, right from the app.
+
+### New
+- **Feedback button**: in the top bar, in Settings, under Help in the macOS
+  menu bar, and on the phone page. Choose Bug, Idea or Something else, rate
+  Wren from 😞 to 😄, write a message, add screenshots (paste or drop them) and,
+  if you'd like a reply, your email.
+- **You see what's sent**: the form lists the technical info it adds (Wren,
+  system and AI tool versions) and you can untick it. Your chats, folders,
+  accounts and logins are never included.
+
 ## 0.2.8
 
 **New home for downloads.** Wren's downloads and updates now come from

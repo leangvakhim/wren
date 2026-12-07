@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isIOS, link, pushSupported, setPush, standalone, unpair } from './link.svelte';
 
-  let { onback }: { onback: () => void } = $props();
+  let { onback, onfeedback }: { onback: () => void; onfeedback: () => void } = $props();
 
   const KINDS = [
     { key: 'approval', label: 'Needs your approval' },
@@ -62,6 +62,10 @@
     {#if saved}<p class="ok small">✓ Saved</p>{/if}
     {#if error}<p class="err" role="alert">{error}</p>{/if}
   {/if}
+
+  <h3>Feedback</h3>
+  <p class="muted small">Found a bug, missing something, or like how it works? Tell the maker of Wren.</p>
+  <button class="ghost" onclick={onfeedback}>Send feedback…</button>
 
   <h3>This phone</h3>
   <p class="muted small">Paired with {link.host || 'your computer'}. Messages are end-to-end encrypted; the relay can't read them.</p>

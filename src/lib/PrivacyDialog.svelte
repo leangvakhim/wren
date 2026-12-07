@@ -37,7 +37,10 @@
     <section>
       <h3>What stays on your computer</h3>
       <ul>
-        <li>Wren has no server and sends nothing to its own makers. If you turn on the phone link, messages to your phone go through the relay you set up, end-to-end encrypted (the relay can't read them).</li>
+        <li>Wren sends nothing to its maker by itself. Only when you use <i>Feedback</i> does it send what that form
+          shows (your message, the files you add, an optional email and, unless you untick it, the Wren / system / CLI
+          versions) to wren.leangvakhim.com, where it's kept private.</li>
+        <li>If you turn on the phone link, messages to your phone go through the relay you set up, end-to-end encrypted (the relay can't read them).</li>
         <li>Folder icons come with Wren. Only if you click <i>Download</i> for the extra Tabler icons does Wren fetch them once from cdn.jsdelivr.net (a plain download: no account, nothing about your work).</li>
         <li>Your conversations, settings, accounts list and usage numbers are saved only here:
           <code>{dataFolder || 'Wren app data folder'}</code></li>

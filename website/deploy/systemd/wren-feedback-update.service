@@ -1,0 +1,9 @@
+# Started by wren-feedback-update.path. A file that isn't valid Python is not
+# loaded: the running receiver keeps its current version.
+[Unit]
+Description=Restart the Wren feedback receiver with its new version
+
+[Service]
+Type=oneshot
+ExecStartPre=/usr/bin/python3 -I -c "import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())" /opt/wren-feedback/app/wren_feedback.py
+ExecStart=/usr/bin/systemctl restart wren-feedback.service

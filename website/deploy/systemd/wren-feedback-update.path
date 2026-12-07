@@ -1,0 +1,11 @@
+# Restarts the feedback receiver when GitHub Actions uploads a new version into
+# /opt/wren-feedback/app (website.yml, "Upload the feedback receiver").
+[Unit]
+Description=Watch for a new version of the Wren feedback receiver
+
+[Path]
+PathChanged=/opt/wren-feedback/app
+Unit=wren-feedback-update.service
+
+[Install]
+WantedBy=multi-user.target
