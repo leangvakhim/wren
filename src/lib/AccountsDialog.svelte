@@ -70,6 +70,12 @@
     }
   }
 
+  /** Usage window → "Open /usage": agy's own quota screen. */
+  export function showAgyUsage() {
+    tab = 'antigravity';
+    openAgyUsage();
+  }
+
   function openAgyUsage() {
     agyUsage = accounts.list.find((x) => x.id === accounts.activeAgy) ?? accounts.list.find((x) => x.id === 'default-agy') ?? null;
   }

@@ -1,104 +1,201 @@
 <script lang="ts">
-  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
   import LoginSheet from './LoginSheet.svelte';
+  import TabWindow, { type WinTab } from './TabWindow.svelte';
   import { accounts, findAccount } from './accounts.svelte';
   import { settings } from './settings.svelte';
+  import { copyText } from './markdown';
+  import { ICON } from './winIcons';
   import type { Account, Provider } from './types';
 
   let { open = $bindable(false), installed }: { open: boolean; installed: Partial<Record<Provider, string | null>> } = $props();
 
-  let dlg: HTMLDialogElement | undefined = $state();
+  let tab = $state('computer');
   let dataFolder = $state('');
   let agySettings = $state<Account | null>(null);
+  let copied = $state(false);
+  let revealError = $state<string | null>(null);
 
-  $effect(() => {
-    if (!dlg) return;
-    if (open && !dlg.open) {
-      dlg.showModal();
-      invoke<string>('data_folder').then((d) => (dataFolder = d)).catch(() => {});
-    }
-    if (!open && dlg.open) dlg.close();
-  });
+  const agyInstalled = $derived(installed.antigravity != null);
+  const TABS = $derived<WinTab[]>([
+    { key: 'computer', label: 'On this computer', icon: ICON.laptop },
+    {
+      key: 'off',
+      label: 'Turned off',
+      icon: ICON.toggle,
+      att: agyInstalled ? 'warn' : '',
+      attLabel: 'Antigravity needs one switch inside agy',
+    },
+    { key: 'training', label: 'Model training', icon: ICON.school },
+  ]);
 
-  function openAgySettings() {
-    agySettings = findAccount(accounts.activeAgy ?? '') ?? findAccount('default-agy') ?? null;
+  const HEAD: Record<string, { heading: string; line: string }> = {
+    computer: { heading: 'What stays on your computer', line: 'Wren has no server that sees your work.' },
+    off: { heading: 'Turned off by Wren', line: "Telemetry and feedback in each AI's CLI." },
+    training: { heading: 'Model training', line: "Set this once on each AI's website, for every account." },
+  };
+
+  function onOpen() {
+    revealError = null;
+    invoke<string>('data_folder').then((d) => (dataFolder = d)).catch(() => {});
   }
+
+  const agyAccount = $derived(findAccount(accounts.activeAgy ?? '') ?? findAccount('default-agy') ?? null);
+  function openAgySettings() {
+    agySettings = agyAccount;
+  }
+
+  async function copyFolder() {
+    copied = await copyText(dataFolder);
+    setTimeout(() => (copied = false), 1800);
+  }
+
+  async function reveal() {
+    revealError = null;
+    try {
+      await invoke('reveal_data_folder');
+    } catch (e) {
+      revealError = String(e);
+    }
+  }
+
+  const TRAINING = [
+    { label: 'Claude', color: 'var(--series-claude)', where: 'claude.ai', path: ['Settings', 'Privacy', 'Help improve Claude: off'] },
+    { label: 'ChatGPT / Codex', color: 'var(--series-codex)', where: 'chatgpt.com', path: ['Settings', 'Data controls', 'Improve the model for everyone: off'] },
+    { label: 'Google / Antigravity', color: 'var(--series-antigravity)', where: 'Inside agy (the switch in “Turned off”)', path: ['/config', 'Account', 'Enable Telemetry: off'] },
+  ];
 </script>
 
-<dialog bind:this={dlg} use:outsideClose={() => !!agySettings} onclose={() => { open = false; agySettings = null; }} aria-labelledby="priv-title">
-  <div class="head">
-    <h2 id="priv-title">{agySettings ? 'Antigravity settings' : 'Privacy'}</h2>
-    <button class="ghost" onclick={() => (agySettings ? (agySettings = null) : (open = false))}>{agySettings ? 'Back' : 'Close'}</button>
-  </div>
+{#snippet icon(path: string)}
+  <span class="w-ico"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html path}</svg></span>
+{/snippet}
 
-  {#if agySettings}
-    <LoginSheet account={agySettings} purpose="settings" onclose={() => (agySettings = null)} />
+{#snippet agySheet()}
+  {#if agySettings}<LoginSheet account={agySettings} purpose="settings" onclose={() => (agySettings = null)} />{/if}
+{/snippet}
+
+<TabWindow
+  bind:open
+  bind:tab
+  id="priv"
+  title="Privacy"
+  tabs={TABS}
+  foot="Wren never sees your passwords or tokens."
+  heading={HEAD[tab].heading}
+  line={HEAD[tab].line}
+  sheetTitle={agySettings ? 'Antigravity settings' : ''}
+  sheet={agySheet}
+  onback={() => (agySettings = null)}
+  busy={() => !!agySettings}
+  onopen={onOpen}
+  onclose={() => (agySettings = null)}
+>
+  {#if tab === 'computer'}
+    <div class="w-card">
+      <div class="w-srow top">
+        {@render icon(ICON.folder)}
+        <div class="t">
+          <b>Your chats, settings and usage stay here</b>
+          <small>Conversations, settings, the accounts list and usage numbers are saved only in Wren's own folder.</small>
+          <div class="path">
+            <code title={dataFolder}>{dataFolder || 'Wren app data folder'}</code>
+            <button class="w-icon sm" onclick={copyFolder} disabled={!dataFolder} aria-label="Copy the folder path" title={copied ? 'Copied' : 'Copy'}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html copied ? ICON.check : ICON.copy}</svg>
+            </button>
+            <button class="w-icon sm" onclick={reveal} aria-label="Show the folder" title="Show the folder">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.ext}</svg>
+            </button>
+          </div>
+          {#if revealError}<p class="w-err" role="alert">{revealError}</p>{/if}
+        </div>
+      </div>
+      <div class="w-srow top">
+        {@render icon(ICON.key)}
+        <div class="t"><b>Logins stay with each AI</b><small>Every CLI keeps its own sign-in on this computer. Wren never reads them.</small></div>
+      </div>
+      <div class="w-srow top">
+        {@render icon(ICON.send)}
+        <div class="t"><b>Your prompts go to the AI you chose</b><small>That's where the model runs, so your messages and the files you ask about go there.</small></div>
+      </div>
+      <div class="w-srow top">
+        {@render icon(ICON.chat)}
+        <div class="t">
+          <b>Nothing goes to Wren's maker by itself</b>
+          <small>Only when you send Feedback, and only what that form shows: your message, files you add, an optional email and (unless you turn it off) the Wren, system and CLI versions. Kept private at wren.leangvakhim.com.</small>
+        </div>
+      </div>
+      <div class="w-srow top">
+        {@render icon(ICON.phone)}
+        <div class="t">
+          <b>The phone link is end-to-end encrypted</b>
+          <small>Through remote.wren.leangvakhim.com, which can't read it and stores nothing. A paired phone can read the open panes' project folders, never change them or see hidden files like .env or key files.</small>
+        </div>
+      </div>
+      <div class="w-srow top">
+        {@render icon(ICON.globe)}
+        <div class="t"><b>Extra folder icons are an optional download</b><small>Only if you click Download for the Tabler icons, once from cdn.jsdelivr.net, with nothing about your work.</small></div>
+      </div>
+    </div>
+  {:else if tab === 'off'}
+    <div class="w-card">
+      <div class="w-srow">
+        <span class="w-ico ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.check}</svg></span>
+        <div class="t"><b>Claude Code</b><small>Telemetry, error reports and feedback surveys are off.</small></div>
+        <span class="w-chip ok">Automatic</span>
+      </div>
+      <div class="w-srow">
+        <span class="w-ico ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.check}</svg></span>
+        <div class="t">
+          <b>Codex</b>
+          <small>Analytics and feedback uploads are off{settings.codexPrivate ? ', and chats are kept only in Wren, not in Codex or the Codex app' : ''}.</small>
+        </div>
+        <span class="w-chip ok">Automatic</span>
+      </div>
+      <div class="w-srow top">
+        <span class="w-ico warn"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.warn}</svg></span>
+        <div class="t">
+          <b>Antigravity</b>
+          <small>Needs one switch inside agy, once.</small>
+          <ol class="mini">
+            <li>Open Antigravity settings</li>
+            <li>Type <code>/config</code> and go to <b>Account</b></li>
+            <li>Turn <b>Enable Telemetry</b> off</li>
+          </ol>
+        </div>
+        <button
+          class="w-btn"
+          disabled={!agyInstalled || !agyAccount}
+          title={!agyInstalled ? 'Antigravity isn’t installed' : !agyAccount ? 'Add an Antigravity account in Accounts first' : undefined}
+          onclick={openAgySettings}>Open settings</button>
+      </div>
+    </div>
+    <p class="w-note">Google says the Antigravity switch is also the one that stops your interactions being used to improve models.</p>
   {:else}
-    <section>
-      <h3>What stays on your computer</h3>
-      <ul>
-        <li>Wren sends nothing to its maker by itself. Only when you use <i>Feedback</i> does it send what that form
-          shows (your message, the files you add, an optional email and, unless you untick it, the Wren / system / CLI
-          versions) to wren.leangvakhim.com, where it's kept private.</li>
-        <li>If you turn on the phone link, messages to your phone go through the relay in the Phone window
-          (remote.wren.leangvakhim.com unless you changed it), end-to-end encrypted: the relay can't read them and
-          stores nothing. Your paired phone can read the open panes' project folders (Changes, Files, Previews), but
-          never change them, and never sees hidden files like .env or key files.</li>
-        <li>Folder icons come with Wren. Only if you click <i>Download</i> for the extra Tabler icons does Wren fetch them once from cdn.jsdelivr.net (a plain download: no account, nothing about your work).</li>
-        <li>Your conversations, settings, accounts list and usage numbers are saved only here:
-          <code>{dataFolder || 'Wren app data folder'}</code></li>
-        <li>Logins are kept by each AI's own CLI on this computer. Wren never reads them.</li>
-        <li>Your prompts and files you ask about still go to the AI company you chose, because that's where the model runs.</li>
-      </ul>
-    </section>
-
-    <section>
-      <h3>Turned off automatically by Wren</h3>
-      <ul>
-        <li><b>Claude Code:</b> telemetry, error reporting and feedback surveys.</li>
-        <li>
-          <b>Codex:</b> client analytics and feedback uploads{#if settings.codexPrivate}, and its own chat history: Codex
-            chats are kept only in Wren, not in Codex or the Codex app (Settings → Privacy){/if}.
-        </li>
-        <li>
-          <b>Antigravity:</b> needs a one-time switch inside agy. Open its settings, type <code>/config</code>, go to
-          <b>Account</b> and turn <b>Enable Telemetry</b> off. Google says this is also the setting that stops your
-          interactions being used to improve models.
-          <div><button class="ghost" disabled={installed.antigravity === null} onclick={openAgySettings}>Open Antigravity settings</button></div>
-        </li>
-      </ul>
-    </section>
-
-    <section>
-      <h3>Model training: set this on each AI's website (once per account)</h3>
-      <ul>
-        <li><b>Claude</b> (claude.ai): Settings → Privacy → turn off <i>Help improve Claude</i>.</li>
-        <li><b>ChatGPT / Codex</b> (chatgpt.com): Settings → Data controls → turn off <i>Improve the model for everyone</i>.</li>
-        <li><b>Google / Antigravity</b>: the <i>Enable Telemetry</i> switch above.</li>
-      </ul>
-      <p class="note">Do this for every account you add. Menu names can change; look for the data or privacy controls.</p>
-    </section>
+    <div class="w-card">
+      {#each TRAINING as t}
+        <div class="w-srow top">
+          <span class="w-mark lead" style={`--c: ${t.color}`}></span>
+          <div class="t">
+            <b>{t.label}</b>
+            <small>{t.where}</small>
+            <div class="crumbs">
+              {#each t.path as p, i}{#if i}<i aria-hidden="true">›</i>{/if}<span>{p}</span>{/each}
+            </div>
+          </div>
+        </div>
+      {/each}
+    </div>
+    <p class="w-note">Do this for every account you add. Menu names can change: look for the data or privacy controls.</p>
   {/if}
-</dialog>
+</TabWindow>
 
 <style>
-  dialog {
-    width: min(680px, calc(100vw - 40px));
-    max-height: calc(100vh - 40px);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface);
-    color: var(--text);
-    padding: 18px 20px;
-  }
-  dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-  .head { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 18px; }
-  section { border-top: 1px solid var(--border); padding: 10px 0; margin-top: 8px; }
-  h3 { margin: 0 0 6px; font-size: 14px; }
-  ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
-  li div { margin-top: 6px; }
-  code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
-  .note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+  .path { display: flex; align-items: center; gap: 4px; margin-top: 8px; padding: 4px 4px 4px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); }
+  .path code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .mini { margin: 8px 0 0; padding-left: 18px; font-size: 12.5px; color: var(--muted); display: grid; gap: 3px; }
+  .mini b { color: var(--text); font-weight: 600; }
+  .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; font-size: 12px; }
+  .crumbs span { padding: 1px 7px; border-radius: 6px; background: var(--surface-2); }
+  .crumbs i { font-style: normal; color: var(--muted); }
+  .lead { margin-top: 5px; }
 </style>

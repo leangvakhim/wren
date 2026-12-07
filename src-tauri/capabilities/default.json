@@ -67,6 +67,7 @@
     "allow-add-own-icon",
     "allow-remove-own-icon",
     "allow-data-folder",
+    "allow-reveal-data-folder",
     "allow-list-accounts",
     "allow-add-account",
     "allow-rename-account",

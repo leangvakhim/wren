@@ -23,6 +23,29 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.3
+
+**Every window, cleaner.** Settings, Usage, Privacy, Phone and Feedback get the
+same calm layout as Accounts.
+
+### Improved
+- **Settings** has tabs: General, Notifications, Privacy, Start & updates,
+  Feedback and Reset Wren. Choices are cards, checkboxes are on/off switches,
+  and Reset shows plainly what is deleted, signed out and kept.
+- **Usage** has tabs: Overview (totals and the daily chart, with the time
+  range at the top), Plan limits, Breakdown (one table: by AI, account, model
+  or folder) and Daily. "How to read this" moved behind the ⓘ.
+- **Privacy** has tabs: On this computer (with Copy and Show for Wren's data
+  folder), Turned off (what Wren switches off in each AI, and the one switch
+  Antigravity needs) and Model training (where to turn it off on each site).
+- **Phone** has tabs: Connection, Pair a phone (the code with numbered steps
+  and a countdown), Paired phones (Rename, Reset Face ID and Remove in a ⋯
+  menu) and Extra checks. Keep awake now saves as soon as you switch it.
+- **Feedback** comes in two short steps: what it's about and your message,
+  then screenshots, email and the technical info (folded, with its own
+  switch). ⌘Enter goes to the next step and sends.
+- Usage's "Open /usage" opens Antigravity's quota screen directly.
+
 ## 0.3.2
 
 **A cleaner Accounts window.** Less text, one thing per row, and your AIs in

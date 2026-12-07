@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { outsideClose } from './outsideClose';
   import { invoke } from '@tauri-apps/api/core';
+  import Logo from './Logo.svelte';
+  import Switch from './Switch.svelte';
+  import TabWindow, { type WinTab } from './TabWindow.svelte';
+  import { ICON } from './winIcons';
   import { saveSettings, settings, type OnLimit } from './settings.svelte';
   import { checkForUpdate, updater } from './updater.svelte';
   import { notifyState, testNotification } from './notify.svelte';
@@ -8,34 +11,37 @@
   import { disable as disableAutostart, enable as enableAutostart, isEnabled as autostartEnabled } from '@tauri-apps/plugin-autostart';
   import { PROVIDERS, type Provider } from './types';
 
-  let { open = $bindable(false), installed }: { open: boolean; installed: Partial<Record<Provider, string | null>> } = $props();
-  let dlg: HTMLDialogElement | undefined = $state();
+  let {
+    open = $bindable(false),
+    installed,
+    onopenprivacy,
+  }: { open: boolean; installed: Partial<Record<Provider, string | null>>; onopenprivacy?: () => void } = $props();
 
+  let tab = $state('general');
+  const TABS: WinTab[] = [
+    { key: 'general', label: 'General', icon: ICON.gauge },
+    { key: 'notifications', label: 'Notifications', icon: ICON.bell },
+    { key: 'privacy', label: 'Privacy', icon: ICON.shield },
+    { key: 'start', label: 'Start & updates', icon: ICON.refresh },
+    { key: 'feedback', label: 'Feedback', icon: ICON.chat },
+    { key: 'reset', label: 'Reset Wren', icon: ICON.reset, danger: true, gap: true },
+  ];
+  // Leaving the Reset tab forgets a half-done confirm.
   $effect(() => {
-    if (!dlg) return;
-    if (open && !dlg.open) dlg.showModal();
-    if (!open && dlg.open) dlg.close();
+    if (tab !== 'reset') confirmReset = false;
   });
 
   const OPTIONS: { value: OnLimit; label: string; hint: string }[] = [
-    {
-      value: 'switch',
-      label: 'Continue in another AI',
-      hint: 'The pane switches by itself to the next AI below and carries a recap of the conversation.',
-    },
-    {
-      value: 'wait',
-      label: 'Wait for the reset, then continue',
-      hint: 'Wren reads the reset time, waits, then re-sends your last message on the same account. Keep Wren open.',
-    },
-    { value: 'off', label: 'Do nothing', hint: 'Show a message and let me choose.' },
+    { value: 'switch', label: 'Continue with another AI', hint: 'Moves the conversation to the next AI below, with a recap, and carries on.' },
+    { value: 'wait', label: 'Wait and continue', hint: 'Waits for the limit to reset, then sends your last message again.' },
+    { value: 'off', label: 'Just tell me', hint: 'Shows the limit in the pane and does nothing else.' },
   ];
 
   const NOTIFY_KINDS = [
-    { key: 'approval', label: 'Needs your approval', hint: 'Allow / Deny, a plan ready to start, an action Antigravity refused, a pane paused for 10 minutes' },
-    { key: 'question', label: 'Asks you a question', hint: 'A question form is waiting for your choices' },
-    { key: 'done', label: 'Task done', hint: 'With the first line of the answer' },
-    { key: 'problems', label: 'Problems', hint: 'A task stopped with an error or ran out of usage' },
+    { key: 'approval', label: 'An AI needs your approval', hint: 'Also a plan ready to start, or a pane paused for 10 minutes.' },
+    { key: 'question', label: 'An AI asks you something', hint: '' },
+    { key: 'done', label: 'A task is done', hint: 'With the first line of the answer.' },
+    { key: 'problems', label: 'Something went wrong', hint: 'Errors, limits and stopped AIs.' },
   ] as const;
 
   const SYSTEM_SETTINGS = navigator.userAgent.includes('Mac')
@@ -52,9 +58,9 @@
   // ---- Open at login ----
   let atLogin = $state(false);
   let atLoginError = $state<string | null>(null);
-  $effect(() => {
-    if (open) autostartEnabled().then((v) => (atLogin = v)).catch(() => {});
-  });
+  function onOpen() {
+    autostartEnabled().then((v) => (atLogin = v)).catch(() => {});
+  }
   async function setAtLogin(on: boolean) {
     atLoginError = null;
     try {
@@ -85,6 +91,31 @@
     }
   }
 
+  const COLOR: Record<Provider, string> = { claude: 'var(--series-claude)', codex: 'var(--series-codex)', antigravity: 'var(--series-antigravity)' };
+
+  const HEAD: Record<string, { heading: string; line: string; info?: string[] }> = {
+    general: {
+      heading: 'When an account runs out',
+      line: 'What Wren does when a pane hits its usage limit.',
+      info: [
+        'Wren never switches between accounts of the same AI by itself, because the AI companies treat that as getting around their limits. You can still pick another account yourself in the pane.',
+        'Waiting only works while Wren is open.',
+      ],
+    },
+    notifications: {
+      heading: 'Notifications',
+      line: 'Only while Wren is in the background.',
+      info: [
+        'Coming back to Wren makes the pane that notified you the active one.',
+        'This is saved on this computer only, so everyone on your team chooses their own.',
+      ],
+    },
+    privacy: { heading: 'Privacy', line: 'Where your chats are kept.' },
+    start: { heading: 'Start & updates', line: 'How Wren opens and stays up to date.' },
+    feedback: { heading: 'Feedback', line: "Tell the maker of Wren what works and what doesn't." },
+    reset: { heading: 'Reset Wren', line: 'Start over as a new user on this computer.' },
+  };
+
   function move(i: number, d: number) {
     const o = settings.fallbackOrder;
     const j = i + d;
@@ -94,194 +125,190 @@
   }
 </script>
 
-<dialog bind:this={dlg} use:outsideClose={() => resetting} onclose={() => (open = false)} aria-labelledby="set-title">
-  <div class="head">
-    <h2 id="set-title">Settings</h2>
-    <button class="ghost" onclick={() => (open = false)}>Close</button>
-  </div>
-
-  <section>
-    <h3>When an account runs out of usage</h3>
-    <div class="radios" role="radiogroup" aria-label="When an account runs out of usage">
+<TabWindow
+  bind:open
+  bind:tab
+  id="set"
+  title="Settings"
+  tabs={TABS}
+  foot="Settings are saved on this computer only."
+  heading={HEAD[tab].heading}
+  line={HEAD[tab].line}
+  info={HEAD[tab].info ?? []}
+  busy={() => resetting}
+  onopen={onOpen}
+  oncancel={() => (confirmReset ? ((confirmReset = false), true) : false)}
+>
+  {#if tab === 'general'}
+    <div class="w-choices" role="radiogroup" aria-label="When an account runs out">
       {#each OPTIONS as o}
-        <label class="radio" class:on={settings.onLimit === o.value}>
-          <input type="radio" name="onlimit" value={o.value} bind:group={settings.onLimit} onchange={saveSettings} />
-          <span><b>{o.label}</b><br /><small>{o.hint}</small></span>
-        </label>
+        <button
+          class="w-choice"
+          role="radio"
+          aria-checked={settings.onLimit === o.value}
+          onclick={() => { settings.onLimit = o.value; saveSettings(); }}
+        >
+          <span class="dot" aria-hidden="true"></span>
+          <span><b>{o.label}</b><small>{o.hint}</small></span>
+        </button>
       {/each}
     </div>
 
     {#if settings.onLimit === 'switch'}
-      <h4>Order to try</h4>
-      <ol class="order">
-        {#each settings.fallbackOrder as p, i (p)}
-          <li>
-            <span>{PROVIDERS[p].label}{installed[p] === null ? ' (not installed, skipped)' : ''}</span>
-            <button class="ghost" aria-label={`Move ${PROVIDERS[p].label} up`} disabled={i === 0} onclick={() => move(i, -1)}>↑</button>
-            <button class="ghost" aria-label={`Move ${PROVIDERS[p].label} down`} disabled={i === settings.fallbackOrder.length - 1} onclick={() => move(i, 1)}>↓</button>
-          </li>
-        {/each}
-      </ol>
-      <label class="check">
-        <input type="checkbox" bind:checked={settings.waitIfNoOther} onchange={saveSettings} />
-        If no other AI is available, wait for the reset and continue
-      </label>
-    {/if}
-
-    <p class="note">
-      Wren never switches between accounts of the <i>same</i> AI by itself, because the AI companies treat that as
-      getting around their limits. You can still pick another account manually in the pane.
-    </p>
-  </section>
-
-  <section>
-    <h3>Notifications</h3>
-    <label class="check first">
-      <input type="checkbox" bind:checked={settings.notify.enabled} onchange={saveSettings} />
-      <b>Allow notifications</b>
-    </label>
-    <div class="kinds" class:off={!settings.notify.enabled}>
-      {#each NOTIFY_KINDS as k}
-        <label class="check">
-          <input type="checkbox" bind:checked={settings.notify[k.key]} disabled={!settings.notify.enabled} onchange={saveSettings} />
-          <span>{k.label} <small>· {k.hint}</small></span>
-        </label>
-      {/each}
-      <label class="check">
-        <input type="checkbox" bind:checked={settings.notify.sound} disabled={!settings.notify.enabled} onchange={saveSettings} />
-        Play a sound
-      </label>
-    </div>
-    <div class="row center gap">
-      <button class="ghost" disabled={!settings.notify.enabled} onclick={sendTest}>Send a test notification</button>
-      <span class="ver" role="status">
-        {#if testState === 'sent'}Sent. If nothing appeared, check {SYSTEM_SETTINGS}.{/if}
-      </span>
-    </div>
-    {#if notifyState.blocked}
-      <p class="err" role="alert">Notifications are blocked for Wren. To turn them back on, open {SYSTEM_SETTINGS}.</p>
-    {:else if notifyState.error}
-      <p class="err" role="alert">Couldn't show a notification: {notifyState.error}</p>
-    {/if}
-    <p class="note">
-      Shown only while Wren isn't the window in front. Coming back to Wren makes the pane that notified you the active
-      one. This setting is saved on this computer only, so everyone on your team chooses their own.
-    </p>
-  </section>
-
-  <section>
-    <h3>Privacy</h3>
-    <label class="check first">
-      <input type="checkbox" bind:checked={settings.codexPrivate} onchange={saveSettings} />
-      <span><b>Keep Codex chats only in Wren</b><br /><small>Codex doesn't save them in its own history, so they don't show up in the Codex app.</small></span>
-    </label>
-    <p class="note">
-      When Codex has to start again in the middle of a chat (Stop, another model or folder, reopening it from the
-      sidebar), Wren gives it the earlier messages from its own copy. Codex then remembers what was said, but not the
-      full output of commands it ran before. Applies the next time a pane starts Codex. Chats Wren made earlier stay in
-      Codex's history.
-    </p>
-  </section>
-
-  <section>
-    <h3>Start</h3>
-    <label class="check first">
-      <input type="checkbox" checked={atLogin} onchange={(e) => setAtLogin(e.currentTarget.checked)} />
-      <span><b>Open Wren when I log in</b><br /><small>After a restart, Wren opens by itself and the phone link reconnects, so your phone can reach it while you're away.</small></span>
-    </label>
-    {#if atLoginError}<p class="err" role="alert">{atLoginError}</p>{/if}
-  </section>
-
-  <section>
-    <h3>Feedback</h3>
-    <p class="note first">
-      Found a bug, missing something, or like how it works? Tell the maker of Wren. It helps decide what the next version
-      improves.
-    </p>
-    <button class="ghost" onclick={() => { open = false; openFeedback(); }}>Send feedback…</button>
-  </section>
-
-  <section>
-    <h3>Updates</h3>
-    <div class="row center">
-      <span class="ver">Wren {updater.current || '…'}</span>
-      <button class="ghost" disabled={updater.phase === 'checking' || updater.phase === 'downloading' || updater.phase === 'installing'} onclick={() => checkForUpdate(false)}>
-        {updater.phase === 'checking' ? 'Checking…' : 'Check for updates'}
-      </button>
-      <span class="ver" role="status">
-        {#if updater.available}Version {updater.available.version} is ready: use "Update available" at the top.
-        {:else if updater.phase === 'latest'}You have the latest version.
-        {:else if updater.phase === 'error'}Couldn't check: {updater.error}{/if}
-      </span>
-    </div>
-    <p class="note">Wren checks for a new version when it starts and every 6 hours.</p>
-  </section>
-
-  <section>
-    <h3>Reset Wren</h3>
-    <p class="note first">
-      Start over as a new user on this computer: deletes Wren's accounts list, conversations, attachments and settings,
-      then restarts Wren.
-    </p>
-    {#if !confirmReset}
-      <button class="ghost danger" onclick={() => (confirmReset = true)}>Reset Wren…</button>
-    {:else}
-      <div class="confirm" role="alertdialog" aria-label="Reset Wren?">
-        <p><b>Delete everything Wren keeps on this computer?</b> This can't be undone.</p>
-        <ul>
-          <li>Deleted: all accounts in Wren, all conversations, attachments, usage history and settings.</li>
-          <li>Accounts you added in Wren are signed out first.</li>
-          <li>Kept: the <code>claude</code>, <code>codex</code> and <code>agy</code> logins you use in Terminal, and your project files (including research reports).</li>
-        </ul>
-        {#if resetError}<p class="err" role="alert">{resetError}</p>{/if}
-        <div class="row">
-          <button class="danger solid" disabled={resetting} onclick={resetWren}>{resetting ? 'Resetting…' : 'Delete everything and restart'}</button>
-          <button class="ghost" disabled={resetting} onclick={() => (confirmReset = false)}>Cancel</button>
+      <div class="w-label">Order to try</div>
+      <div class="w-card">
+        <ol class="order">
+          {#each settings.fallbackOrder as p, i (p)}
+            <li>
+              <span class="n">{i + 1}</span>
+              <span class="w-mark" style={`--c: ${COLOR[p]}`}></span>
+              <span class="nm">{PROVIDERS[p].label}</span>
+              {#if installed[p] === null}<span class="w-chip">Not installed · skipped</span>{/if}
+              <button class="w-icon sm" aria-label={`Move ${PROVIDERS[p].label} up`} disabled={i === 0} onclick={() => move(i, -1)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.up}</svg>
+              </button>
+              <button class="w-icon sm" aria-label={`Move ${PROVIDERS[p].label} down`} disabled={i === settings.fallbackOrder.length - 1} onclick={() => move(i, 1)}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.down}</svg>
+              </button>
+            </li>
+          {/each}
+        </ol>
+      </div>
+      <div class="w-card">
+        <div class="w-srow">
+          <div class="t"><b>If no other AI is available, wait</b><small>Waits for the reset and continues, like “Wait and continue”.</small></div>
+          <Switch bind:checked={settings.waitIfNoOther} label="If no other AI is available, wait" onchange={saveSettings} />
         </div>
       </div>
     {/if}
-  </section>
-</dialog>
+  {:else if tab === 'notifications'}
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="t"><b>Allow notifications</b></div>
+        <Switch bind:checked={settings.notify.enabled} label="Allow notifications" onchange={saveSettings} />
+      </div>
+    </div>
+    <div class="w-label">Tell me when</div>
+    <div class="w-card">
+      {#each NOTIFY_KINDS as k}
+        <div class="w-srow" class:off={!settings.notify.enabled}>
+          <div class="t"><b>{k.label}</b>{#if k.hint}<small>{k.hint}</small>{/if}</div>
+          <Switch bind:checked={settings.notify[k.key]} label={k.label} disabled={!settings.notify.enabled} onchange={saveSettings} />
+        </div>
+      {/each}
+    </div>
+    <div class="w-card">
+      <div class="w-srow" class:off={!settings.notify.enabled}>
+        <div class="t"><b>Play a sound</b></div>
+        <Switch bind:checked={settings.notify.sound} label="Play a sound" disabled={!settings.notify.enabled} onchange={saveSettings} />
+      </div>
+    </div>
+    <div class="testrow">
+      <button class="w-btn" disabled={!settings.notify.enabled} onclick={sendTest}>Send a test notification</button>
+      <span role="status">{#if testState === 'sent'}Sent. If nothing appeared, check {SYSTEM_SETTINGS}.{/if}</span>
+    </div>
+    {#if notifyState.blocked}
+      <p class="w-err" role="alert">Notifications are blocked for Wren. To turn them back on, open {SYSTEM_SETTINGS}.</p>
+    {:else if notifyState.error}
+      <p class="w-err" role="alert">Couldn't show a notification: {notifyState.error}</p>
+    {/if}
+  {:else if tab === 'privacy'}
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="t"><b>Keep Codex chats only in Wren</b><small>Codex doesn't save them in its own history or the Codex app.</small></div>
+        <Switch bind:checked={settings.codexPrivate} label="Keep Codex chats only in Wren" onchange={saveSettings} />
+      </div>
+    </div>
+    <p class="w-note">
+      When Codex has to start again in the middle of a chat, Wren gives it the earlier messages from its own copy: Codex then remembers what
+      was said, but not the full output of commands it ran before. Applies the next time a pane starts Codex. Chats Wren made earlier stay in
+      Codex's history.
+    </p>
+    {#if onopenprivacy}
+      <div class="w-aside">
+        <span>What Wren keeps on this computer, what it turns off, and how to opt out of model training.</span>
+        <button class="w-btn" onclick={() => { open = false; onopenprivacy?.(); }}>
+          Open Privacy
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.ext}</svg>
+        </button>
+      </div>
+    {/if}
+  {:else if tab === 'start'}
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="t"><b>Open Wren when I log in</b><small>After a restart Wren opens by itself and the phone link reconnects.</small></div>
+        <Switch checked={atLogin} label="Open Wren when I log in" onchange={setAtLogin} />
+      </div>
+    </div>
+    {#if atLoginError}<p class="w-err" role="alert">{atLoginError}</p>{/if}
+    <div class="w-label">Updates</div>
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="w-ico" class:ok={updater.phase === 'latest'}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html updater.phase === 'latest' ? ICON.check : ICON.refresh}</svg>
+        </div>
+        <div class="t">
+          <b>Wren {updater.current || '…'}</b>
+          <small role="status">
+            {#if updater.available}Version {updater.available.version} is ready: use “Update available” at the top.
+            {:else if updater.phase === 'checking'}Checking…
+            {:else if updater.phase === 'latest'}You have the latest version.
+            {:else if updater.phase === 'error'}Couldn't check: {updater.error}
+            {:else}Checks when Wren starts and every 6 hours.{/if}
+          </small>
+        </div>
+        <button class="w-btn" disabled={updater.phase === 'checking' || updater.phase === 'downloading' || updater.phase === 'installing'} onclick={() => checkForUpdate(false)}>
+          {updater.phase === 'checking' ? 'Checking…' : 'Check for updates'}
+        </button>
+      </div>
+    </div>
+  {:else if tab === 'feedback'}
+    <div class="w-empty">
+      <Logo size={52} color="var(--accent-fill)" hole="var(--surface)" />
+      <h4>Found a bug, or missing something?</h4>
+      <p>Your feedback goes straight to the person who makes Wren and helps decide what the next version improves.</p>
+      <div class="acts">
+        <button class="w-btn primary" onclick={() => { open = false; openFeedback(); }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{@html ICON.chat}</svg>
+          Send feedback…
+        </button>
+      </div>
+    </div>
+  {:else}
+    <div class="danger-card">
+      <h4>Delete everything Wren keeps here</h4>
+      <p>Wren then restarts as if it was just installed. This can't be undone.</p>
+      <dl>
+        <dt>Deleted</dt><dd>All accounts in Wren, conversations, attachments, usage history and settings</dd>
+        <dt>Signed out</dt><dd>Accounts you added in Wren, first</dd>
+        <dt>Kept</dt><dd>The <code>claude</code>, <code>codex</code> and <code>agy</code> logins you use in Terminal, and your project files (including research reports)</dd>
+      </dl>
+      {#if confirmReset}
+        <div class="w-confirm" role="alertdialog" aria-labelledby="reset-q">
+          <div class="msg"><b id="reset-q">Reset Wren now?</b>Everything above is deleted, then Wren restarts.</div>
+          <button class="w-btn" disabled={resetting} onclick={() => (confirmReset = false)}>Cancel</button>
+          <button class="w-btn danger" disabled={resetting} onclick={resetWren}>{resetting ? 'Resetting…' : 'Delete everything and restart'}</button>
+        </div>
+      {:else}
+        <button class="w-btn dangerline" onclick={() => (confirmReset = true)}>Reset Wren…</button>
+      {/if}
+      {#if resetError}<p class="w-err" role="alert">{resetError}</p>{/if}
+    </div>
+  {/if}
+</TabWindow>
 
 <style>
-  dialog {
-    width: min(560px, calc(100vw - 40px));
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: var(--surface);
-    color: var(--text);
-    padding: 18px 20px;
-  }
-  dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-  .head { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 18px; }
-  section { border-top: 1px solid var(--border); margin-top: 10px; padding-top: 10px; }
-  h3 { margin: 0 0 8px; font-size: 14px; }
-  h4 { margin: 12px 0 6px; font-size: 13px; }
-  .radios { display: flex; flex-direction: column; gap: 6px; }
-  .radio { display: flex; gap: 10px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
-  .radio.on { border-color: var(--accent); background: var(--surface-2); }
-  .radio small { color: var(--muted); }
-  .radio input { margin-top: 3px; }
-  .order { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
-  .order li span { display: inline-block; min-width: 230px; }
-  .check { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-top: 10px; }
-  .check.first { margin-top: 0; }
-  .check small { color: var(--muted); }
-  .kinds { padding-left: 22px; }
-  .kinds .check { margin-top: 6px; }
-  .kinds.off { opacity: 0.55; }
-  .gap { margin-top: 10px; }
-  .note { color: var(--muted); font-size: 12px; margin: 12px 0 0; line-height: 1.5; }
-  .note.first { margin: 0 0 8px; }
-  .danger { color: var(--danger); }
-  .danger.solid { background: var(--danger); color: var(--bg); border: 1px solid var(--danger); border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
-  .danger.solid:disabled { opacity: 0.6; cursor: default; }
-  .confirm { border: 1px solid var(--danger); border-radius: 10px; padding: 10px 12px; font-size: 13px; }
-  .confirm p { margin: 0 0 6px; }
-  .confirm ul { margin: 0 0 10px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.5; }
-  .row { display: flex; gap: 8px; }
-  .row.center { align-items: center; flex-wrap: wrap; }
-  .ver { font-size: 13px; color: var(--muted); }
-  .err { color: var(--danger); font-size: 12px; }
+  .order { list-style: none; margin: 0; padding: 0; }
+  .order li { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 14px; font-size: 13.5px; }
+  .order li + li { border-top: 1px solid var(--border); }
+  .n { width: 18px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .nm { flex: 1; min-width: 0; }
+  .testrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px; font-size: 12.5px; color: var(--muted); }
+  .danger-card { border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 12px; padding: 16px; }
+  .danger-card h4 { margin: 0 0 4px; font-size: 14px; }
+  .danger-card > p { margin: 0; color: var(--muted); font-size: 12.5px; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0 14px; font-size: 12.5px; }
+  dt { color: var(--muted); }
+  dd { margin: 0; }
+  .danger-card .w-confirm { margin: 0; }
 </style>

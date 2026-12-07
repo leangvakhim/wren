@@ -538,6 +538,13 @@ fn data_folder(app: tauri::AppHandle) -> String {
     app.path().app_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default()
 }
 
+/// Show Wren's own data folder in Finder / Explorer (Privacy window). No path from the UI.
+#[tauri::command]
+fn reveal_data_folder(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    browser::reveal(&dir)
+}
+
 // ---------------- accounts ----------------
 
 #[tauri::command]
@@ -977,6 +984,7 @@ pub fn run() {
             add_own_icon,
             remove_own_icon,
             data_folder,
+            reveal_data_folder,
             list_accounts,
             add_account,
             rename_account,

@@ -58,6 +58,7 @@ const COMMANDS: &[&str] = &[
     "add_own_icon",
     "remove_own_icon",
     "data_folder",
+    "reveal_data_folder",
     "list_accounts",
     "add_account",
     "rename_account",

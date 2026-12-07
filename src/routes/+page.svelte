@@ -73,6 +73,7 @@
   let showAccounts = $state(false);
   /** Tab the Accounts window opens on. */
   let accountsTab = $state<Provider | 'github'>('claude');
+  let accountsDlg = $state<AccountsDialog>();
   let showPrivacy = $state(false);
   let showSettings = $state(false);
   let showUsage = $state(false);
@@ -416,10 +417,14 @@
 </div>
 
 <PrivacyDialog bind:open={showPrivacy} {installed} />
-<SettingsDialog bind:open={showSettings} {installed} />
-<UsageDialog bind:open={showUsage} />
+<SettingsDialog bind:open={showSettings} {installed} onopenprivacy={() => (showPrivacy = true)} />
+<UsageDialog
+  bind:open={showUsage}
+  onopenaccounts={() => (showAccounts = true)}
+  onopenagyusage={() => { showAccounts = true; accountsDlg?.showAgyUsage(); }}
+/>
 
-<AccountsDialog bind:open={showAccounts} bind:tab={accountsTab} {installed} />
+<AccountsDialog bind:this={accountsDlg} bind:open={showAccounts} bind:tab={accountsTab} {installed} />
 <PhoneDialog bind:open={showPhone} />
 <FeedbackDialog />
 
