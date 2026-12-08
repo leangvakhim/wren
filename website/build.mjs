@@ -195,10 +195,15 @@ rmSync(OUT, { recursive: true, force: true });
 cpSync(SRC, OUT, { recursive: true });
 for (const file of htmlFiles(OUT)) {
   let s = readFileSync(file, 'utf8');
-  s = s.replace('<!-- build:latest-releases -->', latestHtml);
-  s = s.replace('/* build:releases */[]', releasesJson);
+  // Functions, not strings: release notes may hold `$&`, `$'` or `$\`` (e.g. "`$…$`"),
+  // which String.replace would read as patterns.
+  s = s.replace('<!-- build:latest-releases -->', () => latestHtml);
+  s = s.replace('/* build:releases */[]', () => releasesJson);
   s = s.replace(/\{\{(\w+)\}\}/g, (m, k) => (k in values ? values[k] : m));
-  if (s.includes('<!-- build:csp -->')) s = s.replace('<!-- build:csp -->', csp(s));
+  if (s.includes('<!-- build:csp -->')) {
+    const meta = csp(s);
+    s = s.replace('<!-- build:csp -->', () => meta);
+  }
   const left = /\{\{\w+\}\}|build:(csp|releases|latest-releases)/.exec(s);
   if (left) fail(`${file.slice(OUT.length + 1)} still contains "${left[0]}"`);
   writeFileSync(file, s);

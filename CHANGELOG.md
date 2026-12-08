@@ -211,8 +211,6 @@ phone, no app to install, end-to-end encrypted through remote.wren.leangvakhim.c
 - **Phone screens redesigned**: long chat titles and folder names wrap instead
   of being cut off, saved chats are grouped by day with a search box, and Pause
   and Stop in a chat are compact buttons so the title has room.
-
-### Changed
 - The relay address can't be changed any more, and there's no access key.
   Phones paired with an older version of Wren have to be paired again.
 
