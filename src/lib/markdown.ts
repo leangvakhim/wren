@@ -1,7 +1,33 @@
-import { marked } from 'marked';
+import { marked, type TokenizerAndRendererExtension } from 'marked';
 import DOMPurify from 'dompurify';
+import { escapeHtml, mathHtml, mathState, protectMath } from './math.svelte';
 
 marked.setOptions({ gfm: true, breaks: false });
+
+/**
+ * Formulas are taken out before Markdown sees them (protectMath) and come
+ * back as empty placeholders that are only filled with KaTeX's output after
+ * sanitizing (KaTeX needs inline styles and MathML, which the AI's own HTML
+ * may not use). The nonce changes per render, so a placeholder typed by the
+ * AI can't pull in anything.
+ */
+let nonce = '';
+
+const mathRef: TokenizerAndRendererExtension = {
+  name: 'mathRef',
+  level: 'inline',
+  start(src) {
+    const i = src.indexOf('\uE000');
+    return i < 0 ? undefined : i;
+  },
+  tokenizer(src) {
+    const m = /^\uE000(\d+)\uE001/.exec(src);
+    if (m) return { type: 'mathRef', raw: m[0], n: m[1] };
+  },
+  renderer: (tok) => `<span data-wm="${nonce}:${tok.n}"></span>`,
+};
+
+marked.use({ extensions: [mathRef] });
 
 /**
  * Model output can repeat text from web pages or files, so it is untrusted.
@@ -9,14 +35,24 @@ marked.setOptions({ gfm: true, breaks: false });
  * from the network (images, frames, forms, styles).
  */
 export function renderMarkdown(text: string): string {
-  const html = marked.parse(text, { async: false }) as string;
-  const clean = DOMPurify.sanitize(html, {
+  void mathState.ready; // re-render once KaTeX has loaded
+  const { text: md, items } = protectMath(text);
+  nonce = Math.random().toString(36).slice(2, 10);
+  const html = marked.parse(md, { async: false }) as string;
+  let clean = DOMPurify.sanitize(html, {
     FORBID_TAGS: ['img', 'style', 'iframe', 'form', 'input', 'button', 'video', 'audio', 'source', 'object', 'embed', 'svg', 'math', 'link', 'meta'],
     FORBID_ATTR: ['style', 'srcset'],
   });
   // Wren's own copy button on every code block, added after sanitizing (the
   // AI's text can't add buttons). Clicks are handled by the chat (copyCode).
-  return clean.replace(/<pre>/g, `<div class="codeblock">${COPY_BUTTON}<pre>`).replace(/<\/pre>/g, '</pre></div>');
+  clean = clean.replace(/<pre>/g, `<div class="codeblock">${COPY_BUTTON}<pre>`).replace(/<\/pre>/g, '</pre></div>');
+  if (!items.length) return clean;
+  return clean
+    .replace(new RegExp(`<span data-wm="${nonce}:(\\d+)"></span>`, 'g'), (_, i) => {
+      const m = items[Number(i)];
+      return m ? mathHtml(m.tex, m.raw, m.display) : '';
+    })
+    .replace(/\uE000(\d+)\uE001/g, (_, i) => escapeHtml(items[Number(i)]?.raw ?? ''));
 }
 
 const COPY_ICON =
@@ -46,4 +82,18 @@ export async function copyText(text: string): Promise<boolean> {
     ta.remove();
     return ok;
   }
+}
+
+/** "Copy LaTeX" on a formula block (added by renderMarkdown): copies the formula as written. */
+export async function copyMath(btn: HTMLButtonElement) {
+  const tex = btn.closest<HTMLElement>('.mathblock')?.dataset.tex;
+  if (!tex) return;
+  const ok = await copyText(tex);
+  const label = btn.querySelector('span');
+  btn.classList.add('copied');
+  if (label) label.textContent = ok ? 'Copied' : 'Copy failed';
+  setTimeout(() => {
+    btn.classList.remove('copied');
+    if (label) label.textContent = 'Copy LaTeX';
+  }, 2000);
 }

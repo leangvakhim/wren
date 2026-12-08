@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { textWithMath } from './math.svelte';
   import type { Question } from './types';
 
   let {
@@ -83,7 +84,7 @@
       <fieldset class="q">
         <legend>
           {#if q.header}<span class="chip">{q.header}</span>{/if}
-          <span class="qtext">{q.question}</span>
+          <span class="qtext">{@html textWithMath(q.question)}</span>
           {#if q.multi}<span class="hint">Choose any</span>{/if}
         </legend>
         {#if q.options.length}
@@ -98,8 +99,8 @@
                   onchange={() => toggle(q, o.label)}
                 />
                 <span class="otext">
-                  <span class="olabel">{o.label}</span>
-                  {#if o.description}<span class="odesc">{o.description}</span>{/if}
+                  <span class="olabel">{@html textWithMath(o.label)}</span>
+                  {#if o.description}<span class="odesc">{@html textWithMath(o.description)}</span>{/if}
                 </span>
               </label>
             {/each}

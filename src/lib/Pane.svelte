@@ -20,7 +20,7 @@
   import { firstLine, notify, type NotifyKind } from './notify.svelte';
   import { buildRecap, formatWait, isLimitMessage, isRecapBubble, parseResetTime } from './limits';
   import FolderIcon from './FolderIcon.svelte';
-  import { CHECK_ICON, COPY_ICON, EDIT_ICON, copyText, renderMarkdown } from './markdown';
+  import { CHECK_ICON, COPY_ICON, EDIT_ICON, copyMath, copyText, renderMarkdown } from './markdown';
   import { accountLabel, accountsFor, bestAccountId, findAccount, isUsable } from './accounts.svelte';
   import { findGithub, github, githubLabel } from './github.svelte';
   import { paneChanged, pushToPhones, registerPane, remote, unregisterPane, type PaneRemote } from './remote.svelte';
@@ -1882,6 +1882,8 @@
     const t = e.target as HTMLElement;
     const copy = t.closest<HTMLButtonElement>('button.copybtn');
     if (copy) return void copyCode(copy);
+    const mcopy = t.closest<HTMLButtonElement>('button.mathcopy');
+    if (mcopy) return void copyMath(mcopy);
     const a = t.closest('a');
     if (!a) return;
     e.preventDefault();

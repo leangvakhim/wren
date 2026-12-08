@@ -23,6 +23,31 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.6
+
+**Formulas that read like a textbook, and a cleaner model menu.** Wren now
+draws the maths in answers, and picking a model looks like the sidebar.
+
+### New
+- **Formulas**: `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in answers, plan cards
+  and question forms are drawn with KaTeX, which ships inside Wren and works
+  offline. Wide formulas scroll sideways in their own box, **Copy LaTeX**
+  copies a formula as written, and a formula with a mistake shows its source
+  and the reason. Prices like "$5 and $10" stay plain text. Works on the
+  phone page too.
+
+### Improved
+- **Model menu**: a search box, models in folding groups (Codex by version,
+  Antigravity by family), Default pinned on top with the model it means right
+  now, and one line per model like the chat list.
+- **Effort slider**: drag or use the arrow keys from Auto to Max; each level
+  says what it means ("thinks more, a bit slower"). The model chip shows the
+  level as small bars.
+
+### Fixed
+- Subscripts and `*` inside formulas no longer turn into italics or vanish
+  (`\mathrm{LIS}_{i,b}` used to show as `\mathrm{LIS}{i,b}`).
+
 ## 0.3.5
 
 **Get back into Wren from your phone after clearing it.** A phone that forgot

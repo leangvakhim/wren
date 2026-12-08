@@ -23,6 +23,12 @@ export function ensureModels(provider: Provider, accountId: string) {
   pending.set(key, p);
 }
 
+/** Ask the CLI again (after the list couldn't be read). */
+export function retryModels(provider: Provider, accountId: string) {
+  delete modelLists[modelsKey(provider, accountId)];
+  ensureModels(provider, accountId);
+}
+
 export const EFFORT_LABEL: Record<string, string> = {
   none: 'None',
   minimal: 'Minimal',

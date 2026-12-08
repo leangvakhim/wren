@@ -1,6 +1,6 @@
 {
   "name": "wren",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Wren: a lightweight desktop GUI for Claude Code, Codex and Antigravity CLI",
   "type": "module",
   "scripts": {
@@ -36,6 +36,7 @@
     "@xterm/xterm": "^6.0.0",
     "codemirror": "^6.0.2",
     "dompurify": "^3.5.0",
+    "katex": "^0.19.1",
     "marked": "^18.2.1"
   },
   "devDependencies": {

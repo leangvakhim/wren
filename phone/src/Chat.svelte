@@ -3,7 +3,7 @@
   import { onDestroy, tick } from 'svelte';
   import PeckingWren from '../../src/lib/PeckingWren.svelte';
   import QuestionCard from '../../src/lib/QuestionCard.svelte';
-  import { copyText, renderMarkdown } from '../../src/lib/markdown';
+  import { copyMath, copyText, renderMarkdown } from '../../src/lib/markdown';
   import { BIRD_WORDS, cardLabel, fmtDuration, groupTurns, stepLabel, type Item } from '../../src/lib/chatView';
   import { PROVIDERS } from '../../src/lib/types';
   import type { PhoneMsg, Uploaded } from '../../src/lib/remoteTypes';
@@ -220,6 +220,8 @@
   // Links in answers open in a new tab; copy buttons copy.
   async function onClick(e: MouseEvent) {
     const t = e.target as HTMLElement;
+    const mcopy = t.closest<HTMLButtonElement>('button.mathcopy');
+    if (mcopy) return void copyMath(mcopy);
     const btn = t.closest<HTMLButtonElement>('button.copybtn');
     if (btn) {
       const pre = btn.parentElement?.querySelector('pre');

@@ -1,8 +1,15 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { ensureModels, effortLabel, modelLists, modelsKey } from './models.svelte';
-  import type { Provider } from './types';
+  import Popover from './Popover.svelte';
+  import AiGlyph from './AiGlyph.svelte';
+  import { ensureModels, effortLabel, modelLists, modelsKey, retryModels } from './models.svelte';
+  import { findAccount } from './accounts.svelte';
+  import { PROVIDERS, type ModelInfo, type Provider } from './types';
 
+  /**
+   * The model chip in the message box and its menu, in the sidebar's look:
+   * a search box, models in folding groups (by family), Default pinned on
+   * top, and the effort slider fixed at the bottom.
+   */
   let {
     provider,
     accountId,
@@ -20,11 +27,22 @@
   } = $props();
 
   let open = $state(false);
-  let custom = $state('');
-  let root: HTMLDivElement | undefined = $state();
+  let anchor = $state<HTMLButtonElement>();
+  let query = $state('');
+  let adding = $state(false);
+  let customText = $state('');
+  let showInfo = $state(false);
+  let listEl = $state<HTMLElement>();
+  let track = $state<HTMLElement>();
 
   $effect(() => {
     ensureModels(provider, accountId);
+  });
+  $effect(() => {
+    if (open) return;
+    query = '';
+    adding = false;
+    showInfo = false;
   });
 
   const list = $derived(modelLists[modelsKey(provider, accountId)]);
@@ -36,101 +54,397 @@
   const defaultNote = $derived(
     defaultInfo ? `${provider === 'claude' ? 'currently' : 'usually'} ${defaultInfo.label}` : "the CLI's own choice",
   );
+  const account = $derived(findAccount(accountId));
+  const aiLabel = $derived(PROVIDERS[provider].label);
+
+  const NOTE: Record<Provider, string> = {
+    claude: 'Each Claude model follows the newest version of its family, so the version shown updates by itself.',
+    codex: "The list comes from Codex itself. Default is Codex's own choice, usually its newest model.",
+    antigravity: "The list comes from Antigravity. Models with an effort in their name (High, Thinking) don't take a separate effort.",
+  };
+
+  // ---- groups (folded state remembered per AI + group) ----
+  const FOLD_KEY = 'wren.modelgroups.v1';
+  let folded = $state<Record<string, boolean>>(readFolded());
+  function readFolded(): Record<string, boolean> {
+    try {
+      return JSON.parse(localStorage.getItem(FOLD_KEY) ?? '{}');
+    } catch {
+      return {};
+    }
+  }
+  function fold(key: string, shut: boolean) {
+    folded[key] = shut;
+    try {
+      localStorage.setItem(FOLD_KEY, JSON.stringify(folded));
+    } catch {}
+  }
+
+  function family(m: ModelInfo): string {
+    if (provider === 'claude') return 'Claude';
+    if (provider === 'codex') {
+      const v = /^gpt-(\d+(?:\.\d+)?)/i.exec(m.id);
+      return v ? `GPT-${v[1]}` : 'Other models';
+    }
+    const l = m.label.toLowerCase();
+    if (l.startsWith('gemini')) return 'Gemini';
+    if (l.startsWith('claude')) return 'Claude via Antigravity';
+    if (l.startsWith('gpt')) return 'GPT via Antigravity';
+    return 'Other models';
+  }
+
+  const matches = (m: ModelInfo, q: string) =>
+    !q || m.label.toLowerCase().includes(q) || m.id.toLowerCase().includes(q) || !!m.description?.toLowerCase().includes(q);
+
+  const q = $derived(query.trim().toLowerCase());
+  const groups = $derived.by(() => {
+    const map = new Map<string, ModelInfo[]>();
+    for (const m of list ?? []) {
+      if (!matches(m, q)) continue;
+      const f = family(m);
+      if (!map.has(f)) map.set(f, []);
+      map.get(f)!.push(m);
+    }
+    if (model && list && !current && (!q || model.toLowerCase().includes(q))) {
+      map.set('Your model id', [
+        { id: model, label: model, efforts: [], default_effort: null, description: 'Your own model id', resolved: null, is_default: false },
+      ]);
+    }
+    return [...map.entries()].map(([gname, models], i) => {
+      const key = `${provider}:${gname}`;
+      // Codex lists many versions: the older ones start folded
+      const shut = folded[key] ?? (provider === 'codex' && i >= 2);
+      return { name: gname, key, models, open: !!q || !shut || models.some((m) => m.id === model) };
+    });
+  });
+  const shownCount = $derived(groups.reduce((n, g) => n + g.models.length, 0));
+  const showDefault = $derived(!q || 'default'.includes(q) || defaultNote.toLowerCase().includes(q));
 
   function pickModel(id: string) {
-    model = id;
-    const info = list?.find((m) => m.id === id);
-    // keep the effort only if the new model supports it
-    if (effort && info && !info.efforts.includes(effort)) effort = '';
-    onchange();
+    if (id !== model) {
+      model = id;
+      const info = list?.find((m) => m.id === id);
+      // keep the effort only if the new model supports it
+      if (effort && (!info || !info.efforts.includes(effort))) effort = '';
+      onchange();
+    }
+    adding = false;
   }
 
-  function pickEffort(e: string) {
-    effort = e;
-    onchange();
-  }
-
-  function useCustom() {
-    const id = custom.trim();
+  function useCustom(text: string) {
+    const id = text.trim();
     if (!id) return;
-    custom = '';
+    customText = '';
+    query = '';
     pickModel(id);
-    open = false;
   }
 
-  onMount(() => {
-    const close = (e: PointerEvent) => {
-      if (open && root && !root.contains(e.target as Node)) open = false;
+  // ---- keyboard in the list: ↑↓ move, ←→ fold, Home/End ----
+  function items() {
+    return [...(listEl?.querySelectorAll<HTMLElement>('.row:not(:disabled), .ghead') ?? [])];
+  }
+  function listKeys(e: KeyboardEvent) {
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (at < 0) return;
+    const el = all[at];
+    const go = (i: number) => {
+      e.preventDefault();
+      e.stopPropagation();
+      all[Math.max(0, Math.min(all.length - 1, i))]?.focus();
     };
-    window.addEventListener('pointerdown', close);
-    return () => window.removeEventListener('pointerdown', close);
-  });
+    if (e.key === 'ArrowDown') go(at + 1);
+    else if (e.key === 'ArrowUp') {
+      if (at === 0 && searchEl) {
+        e.preventDefault();
+        e.stopPropagation();
+        searchEl.focus();
+      } else go(at - 1);
+    } else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(all.length - 1);
+    else if (el.classList.contains('ghead') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const isOpen = el.getAttribute('aria-expanded') === 'true';
+      if ((e.key === 'ArrowLeft') === isOpen) fold(el.dataset.key!, isOpen);
+    } else if (e.key === 'ArrowLeft' && el.dataset.group) {
+      const head = listEl?.querySelector<HTMLElement>(`.ghead[data-key="${CSS.escape(el.dataset.group)}"]`);
+      if (head) go(all.indexOf(head));
+    }
+  }
+
+  let searchEl = $state<HTMLInputElement>();
+  function searchKeys(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      items()[0]?.focus();
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const first = groups.find((g) => g.models.length)?.models[0];
+      if (first) pickModel(first.id);
+      else if (query.trim()) useCustom(query);
+      else pickModel('');
+    } else if (e.key === 'Escape' && query) {
+      e.preventDefault();
+      e.stopPropagation();
+      query = '';
+    }
+  }
+
+  // ---- effort slider ----
+  const MEAN: Record<string, string> = {
+    '': "the model's own default",
+    none: 'answers without extra thinking',
+    minimal: 'barely thinks, fastest',
+    low: 'quick, uses the least',
+    medium: 'balanced',
+    high: 'thinks more, a bit slower',
+    xhigh: 'deep thinking, uses more of your plan',
+    max: 'longest thinking, uses the most',
+    ultra: 'the most thinking there is',
+  };
+  const idx = $derived(efforts.indexOf(effort));
+  const pos = (i: number) => (efforts.length < 2 ? 50 : (i / (efforts.length - 1)) * 100);
+  const tickLabel = (e: string) => (e === 'xhigh' && efforts.length > 4 ? 'X-high' : effortLabel(e));
+  const noEffortWhy = $derived(
+    !list
+      ? 'Effort options appear when the model list has loaded.'
+      : model && !current
+        ? "Wren doesn't know the effort levels of this model id."
+        : provider === 'antigravity'
+          ? `${name} sets its own effort (it's in the model's name).`
+          : `${name} has no effort setting.`,
+  );
+
+  /** While dragging, the effort changes on screen; the pane hears about it once, on release. */
+  let dragging = false;
+  function setEffort(e: string, tell = true) {
+    if (e === effort) return;
+    effort = e;
+    if (tell) onchange();
+  }
+  function levelAt(x: number) {
+    const r = track!.getBoundingClientRect();
+    const k = Math.round(((x - r.left) / r.width) * (efforts.length - 1));
+    return efforts[Math.max(0, Math.min(efforts.length - 1, k))];
+  }
+  function sliderDown(e: PointerEvent) {
+    if (!efforts.length || !track || e.button !== 0) return;
+    e.preventDefault();
+    (e.currentTarget as HTMLElement).focus();
+    const before = effort;
+    dragging = true;
+    setEffort(levelAt(e.clientX), false);
+    const move = (m: PointerEvent) => setEffort(levelAt(m.clientX), false);
+    const up = () => {
+      dragging = false;
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      if (effort !== before) onchange();
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  }
+  function sliderKeys(e: KeyboardEvent) {
+    if (dragging || !efforts.length) return;
+    let next: string | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = effort ? efforts[Math.min(efforts.length - 1, idx + 1)] : efforts[0];
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = idx <= 0 ? '' : efforts[idx - 1];
+    else if (e.key === 'Home') next = '';
+    else if (e.key === 'End') next = efforts[efforts.length - 1];
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setEffort(next);
+  }
 </script>
 
-<div class="picker" bind:this={root}>
-  <button
-    class="chip"
-    {disabled}
-    aria-haspopup="true"
-    aria-expanded={open}
-    title={`Model: ${model ? name : `default (${name})`}${effort ? ` · effort ${effortLabel(effort)}` : ''}. Click to change.`}
-    onclick={() => (open = !open)}
-    onkeydown={(e) => e.key === 'Escape' && (open = false)}
-  >
-    <span class="nm">{name}</span>{#if effort}<span class="eff">· {effortLabel(effort)}</span>{/if}
-    <svg class="cv" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-  </button>
+{#snippet bars(i: number, n: number)}
+  <span class="lv" aria-hidden="true">
+    {#each Array.from({ length: Math.min(n, 5) }) as _, k}
+      <i class:f={k <= Math.round((i * (Math.min(n, 5) - 1)) / Math.max(1, n - 1))} style:height="{4 + (8 * (k + 1)) / Math.min(n, 5)}px"></i>
+    {/each}
+  </span>
+{/snippet}
 
-  {#if open}
-    <div class="pop" data-overlay role="dialog" aria-label="Choose model and effort" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (open = false)}>
-      <div class="section">Model</div>
-      <button class="row" class:sel={!model} onclick={() => pickModel('')}>
-        <span class="name">Default</span><span class="desc">{defaultNote}</span>
-      </button>
-      {#if !list}
-        <div class="muted">Loading models…</div>
-      {:else}
-        {#each list as m (m.id)}
-          <button class="row" class:sel={model === m.id} onclick={() => pickModel(m.id)} title={m.resolved ? `${m.id} → ${m.resolved}` : m.id}>
-            <span class="name">{m.label}</span>
-            {#if m.description}<span class="desc">{m.description}</span>{/if}
-            {#if m.resolved && m.resolved !== m.id}
-              <small>{m.resolved}</small>
-            {:else if m.label !== m.id}
-              <small>{m.id}</small>
-            {/if}
-          </button>
-        {/each}
-      {/if}
-      <form class="custom" onsubmit={(e) => { e.preventDefault(); useCustom(); }}>
-        <label class="sr" for="custom-model">Other model id</label>
-        <input id="custom-model" placeholder="Other model id…" bind:value={custom} />
-        <button class="ghost" type="submit" disabled={!custom.trim()}>Use</button>
-      </form>
-
-      {#if efforts.length}
-        <div class="section">Effort</div>
-        <div class="efforts" role="group" aria-label="Effort">
-          <button class:on={!effort} aria-pressed={!effort} onclick={() => pickEffort('')}>Default</button>
-          {#each efforts as e}
-            <button class:on={effort === e} aria-pressed={effort === e} onclick={() => pickEffort(e)}>{effortLabel(e)}</button>
-          {/each}
-        </div>
-      {/if}
-      <p class="note">
-        {#if provider === 'claude'}Each Claude model follows the newest version of its family, so the version shown updates by itself.{' '}{/if}Changing the model keeps this conversation.
-      </p>
-    </div>
+<button
+  bind:this={anchor}
+  class="chip"
+  {disabled}
+  aria-haspopup="dialog"
+  aria-expanded={open}
+  title={`Model: ${model ? name : `default (${name})`}${effort ? ` · effort ${effortLabel(effort)}` : ''}. Click to change.`}
+  onclick={() => (open = !open)}
+>
+  <span class="nm">{name}</span>
+  {#if effort}
+    <span class="eff">{#if idx >= 0}{@render bars(idx, efforts.length)}{/if}{effortLabel(effort)}</span>
   {/if}
-</div>
+  <svg class="cv" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+</button>
+
+<Popover bind:open {anchor} width={344} label="Model and effort" role="dialog" bare>
+  <div class="top">
+    <AiGlyph {provider} size={18} />
+    <span class="t"><span>{aiLabel}</span>{#if account}<small>· {account.name}</small>{/if}</span>
+    <button class="ib sm" aria-label="About models" title="About models" aria-expanded={showInfo} onclick={() => (showInfo = !showInfo)}>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+    </button>
+  </div>
+  {#if showInfo}
+    <p class="tip">{NOTE[provider]} Changing the model or effort keeps this conversation.</p>
+  {/if}
+  <label class="search">
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+    <span class="sr">Search models</span>
+    <input bind:this={searchEl} bind:value={query} placeholder="Search models" autocomplete="off" spellcheck="false" onkeydown={searchKeys} />
+    {#if query}
+      <button class="clear" onclick={() => { query = ''; searchEl?.focus(); }} aria-label="Clear the search">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+    {/if}
+  </label>
+
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="list" bind:this={listEl} onkeydown={listKeys}>
+    {#if showDefault}
+      <button class="row def" aria-pressed={!model} onclick={() => pickModel('')} title={`Default: ${defaultNote}`}>
+        <span class="dot ring" aria-hidden="true"></span>
+        <span class="txt"><span class="nm">Default</span><span class="ds">{defaultNote}</span></span>
+        {@render check()}
+      </button>
+    {/if}
+
+    {#if !list}
+      <div role="status" aria-label="Loading models">
+        {#each [62, 48, 70] as w}
+          <div class="skel" aria-hidden="true"><i class="d"></i><i style:width="{w}%"></i></div>
+        {/each}
+      </div>
+    {:else if list.length === 0 && !q}
+      <div class="empty">
+        <b>Couldn't read {aiLabel}'s model list</b>
+        Default still works, or type a model id below.
+        <button class="mini" onclick={() => retryModels(provider, accountId)}>Try again</button>
+      </div>
+    {/if}
+
+    {#each groups as g (g.key)}
+      <div class="grp" role="group" aria-label={g.name}>
+        <button class="ghead" data-key={g.key} aria-expanded={g.open} onclick={() => fold(g.key, g.open)} disabled={!!q}>
+          <svg class="caret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+          <span class="gn">{g.name}</span>
+          <span class="count">{g.models.length}</span>
+        </button>
+        {#if g.open}
+          {#each g.models as m (m.id)}
+            <button
+              class="row"
+              data-group={g.key}
+              aria-pressed={model === m.id}
+              onclick={() => pickModel(m.id)}
+              title={`${m.label}${m.resolved && m.resolved !== m.id ? ` → ${m.resolved}` : m.label !== m.id ? ` · ${m.id}` : ''}${m.description ? `\n${m.description}` : ''}`}
+            >
+              <span class="dot {provider}" aria-hidden="true"></span>
+              <span class="txt"><span class="nm">{m.label}</span>{#if m.description}<span class="ds">{m.description}</span>{/if}</span>
+              {@render check()}
+            </button>
+          {/each}
+        {/if}
+      </div>
+    {/each}
+
+    {#if q && list && shownCount === 0}
+      <button class="row add" onclick={() => useCustom(query)}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <span class="txt"><span class="nm">Use “{query.trim()}”</span><span class="ds">as the model id</span></span>
+      </button>
+    {:else if adding}
+      <form class="addin" onsubmit={(e) => { e.preventDefault(); useCustom(customText); }}>
+        <label class="sr" for="custom-model-{provider}">Model id</label>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input
+          id="custom-model-{provider}"
+          bind:value={customText}
+          placeholder="Model id"
+          autocomplete="off"
+          spellcheck="false"
+          autofocus
+          onkeydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); adding = false; } }}
+        />
+        <button class="mini" type="submit" disabled={!customText.trim()}>Use</button>
+      </form>
+    {:else if !q}
+      <button class="row add" onclick={() => (adding = true)}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        <span class="txt"><span class="nm">Use another model id…</span></span>
+      </button>
+    {/if}
+  </div>
+
+  <div class="foot" role="group" aria-label="Effort">
+    <div class="eh">
+      <b>Effort</b>
+      {#if efforts.length}
+        <span class="v">{effort ? effortLabel(effort) : 'Auto'}</span>
+        <span class="mean">· {MEAN[effort] ?? effortLabel(effort)}</span>
+      {/if}
+    </div>
+    {#if efforts.length}
+      <div class="erow">
+        <button class="autopill" aria-pressed={!effort} title="Let the model choose its effort" onclick={() => setEffort('')}>Auto</button>
+        <div
+          class="sl"
+          class:auto={!effort}
+          role="slider"
+          tabindex="0"
+          aria-label="Effort level"
+          aria-valuemin={1}
+          aria-valuemax={efforts.length}
+          aria-valuenow={idx >= 0 ? idx + 1 : undefined}
+          aria-valuetext={effort ? `${effortLabel(effort)}: ${MEAN[effort] ?? ''}` : 'Auto'}
+          onpointerdown={sliderDown}
+          onkeydown={sliderKeys}
+        >
+          <div class="track" bind:this={track}>
+            <span class="fill" style:width="{effort && idx >= 0 ? pos(idx) : 0}%"></span>
+            {#each efforts as e, i}
+              <span class="tick" class:in={effort && i <= idx} style:left="{pos(i)}%"></span>
+            {/each}
+            {#if effort && idx >= 0}<span class="thumb" style:left="{pos(idx)}%"></span>{/if}
+          </div>
+          <div class="lbls" aria-hidden="true">
+            {#each efforts as e, i}
+              <span class:cur={e === effort} class:first={i === 0 && efforts.length > 1} class:last={i === efforts.length - 1 && efforts.length > 1} style:left="{pos(i)}%">{tickLabel(e)}</span>
+            {/each}
+          </div>
+        </div>
+      </div>
+    {:else}
+      <p class="noeff">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+        <span>{noEffortWhy}</span>
+      </p>
+    {/if}
+  </div>
+</Popover>
+
+{#snippet check()}
+  <svg class="ck" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+{/snippet}
 
 <style>
-  .picker { position: relative; min-width: 0; flex: 0 1 auto; }
+  /* ---- chip ---- */
   .chip {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     max-width: 100%;
+    min-width: 0;
+    flex: 0 1 auto;
     height: 30px;
     padding: 0 8px 0 9px;
     border: 0;
@@ -142,73 +456,99 @@
     cursor: pointer;
     transition: background 0.15s;
   }
-  .chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .chip .eff { color: var(--muted); flex: none; }
+  .chip .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip .eff { display: inline-flex; align-items: center; gap: 5px; flex: none; color: var(--muted); padding-left: 7px; margin-left: 2px; border-left: 1px solid var(--border); white-space: nowrap; }
   .chip .cv { color: var(--muted); flex: none; }
   .chip:hover:not(:disabled), .chip[aria-expanded='true'] { background: var(--surface-2); }
   .chip:disabled { opacity: 0.55; cursor: default; }
   :global(.pane[data-w='xs']) .eff, :global(.pane.busy[data-w='s']) .eff { display: none; }
-  .pop {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    right: 0;
-    z-index: 20;
-    width: 320px;
-    max-width: calc(100vw - 24px);
-    max-height: 460px;
-    overflow-y: auto;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: 0 10px 30px rgb(0 0 0 / 0.25);
-    padding: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .section { font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; padding: 6px 8px 4px; }
-  .row {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 1px;
-    text-align: left;
-    border: 0;
-    background: transparent;
-    padding: 7px 8px;
-    border-radius: 8px;
-    cursor: pointer;
-    min-height: 36px;
-    margin-bottom: 2px;
-    flex-shrink: 0;
-  }
-  .row small { color: var(--muted); font-family: var(--mono); font-size: 11px; }
-  .row .name { font-weight: 600; color: var(--text); }
-  .row .desc { color: var(--muted); font-size: 12px; line-height: 1.35; }
+  .lv { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; flex: none; }
+  .lv i { width: 3px; border-radius: 1px; background: var(--border); }
+  .lv i.f { background: var(--accent-fill); }
+
+  /* ---- menu (the left sidebar's look) ---- */
+  .top { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 8px 6px 12px; }
+  .t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .t small { font-weight: 450; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+  .ib.sm { width: 24px; height: 24px; border-radius: 6px; }
+  .tip { flex: none; margin: 0 10px 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); color: var(--muted); font-size: 12px; line-height: 1.45; }
+  .search { flex: none; display: flex; align-items: center; gap: 7px; height: 32px; margin: 0 10px 6px; padding: 0 6px 0 9px; border-radius: 8px; background: var(--surface-2); color: var(--muted); }
+  .search:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: var(--text); }
+  .clear { display: grid; place-items: center; width: 20px; height: 20px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); cursor: pointer; padding: 0; }
+  .clear:hover { background: var(--border); color: var(--text); }
+
+  .list { flex: 1 1 auto; min-height: 60px; overflow-y: auto; padding: 0 6px 6px; }
+  .grp { margin-top: 6px; }
+  .ghead { display: flex; align-items: center; gap: 4px; width: 100%; min-height: 30px; padding: 0 8px 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+  .ghead:hover:not(:disabled) { color: var(--text); }
+  .ghead:disabled { cursor: default; }
+  .ghead:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .caret { flex: none; width: 20px; transition: transform 0.15s; }
+  .ghead[aria-expanded='false'] .caret { transform: rotate(-90deg); }
+  .gn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 12.5px; }
+  .count { font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+
+  .row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 8px 0 26px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
   .row:hover { background: var(--surface-2); }
-  .row.sel { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--accent-fill); }
-  .custom { display: flex; gap: 6px; padding: 6px 4px 2px; }
-  .custom input {
-    flex: 1;
-    min-width: 0;
-    font: inherit;
-    font-size: 12px;
-    padding: 5px 8px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--bg);
-    color: var(--text);
+  .row:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+  .row[aria-pressed='true'] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); }
+  .row[aria-pressed='true']:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+  .row[aria-pressed='true'] .nm { font-weight: 600; }
+  .row.def, .row.add { padding-left: 10px; }
+  .row.add { color: var(--muted); }
+  .row.add:hover { color: var(--text); }
+  .row.add svg { flex: none; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--muted); }
+  .dot.claude { background: var(--series-claude); }
+  .dot.codex { background: var(--series-codex); }
+  .dot.antigravity { background: var(--series-antigravity); }
+  .dot.ring { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+  .txt { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; }
+  .txt .nm { flex: none; font-size: 13px; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .ds { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ck { flex: none; color: var(--accent); visibility: hidden; }
+  .row[aria-pressed='true'] .ck { visibility: visible; }
+  .addin { display: flex; gap: 6px; align-items: center; padding: 3px 4px 3px 8px; }
+  .addin input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); outline: none; }
+  .mini { font: inherit; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
+  .mini:disabled { opacity: 0.5; cursor: default; }
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 10px 8px; font-size: 12.5px; color: var(--muted); line-height: 1.5; text-align: center; }
+  .empty b { color: var(--text); font-weight: 600; }
+  .empty .mini { margin-top: 6px; }
+  .skel { height: 32px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 26px; }
+  .skel i { display: block; height: 9px; border-radius: 5px; background: var(--surface-2); animation: sk 1.2s ease-in-out infinite; }
+  .skel i.d { width: 7px; height: 7px; border-radius: 50%; }
+  @keyframes sk { 50% { opacity: 0.45; } }
+
+  /* ---- effort slider ---- */
+  .foot { flex: none; border-top: 1px solid var(--border); padding: 10px 12px 12px; }
+  .eh { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-bottom: 8px; font-size: 12px; }
+  .eh b { font-size: 11.5px; font-weight: 650; color: var(--muted); flex: none; }
+  .eh .v { font-weight: 600; color: var(--text); flex: none; }
+  .eh .mean { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .erow { display: flex; align-items: center; gap: 12px; }
+  .autopill { flex: none; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; transition: background 0.15s, color 0.15s; }
+  .autopill:hover { color: var(--text); background: var(--surface-2); }
+  .autopill[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); border-color: transparent; font-weight: 600; }
+  .autopill:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .sl { position: relative; flex: 1; min-width: 0; padding: 6px 8px 0; touch-action: none; cursor: pointer; border-radius: 6px; user-select: none; -webkit-user-select: none; }
+  .sl:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .track { position: relative; height: 4px; border-radius: 99px; background: var(--border); }
+  .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 99px; background: var(--accent-fill); transition: width 0.15s; }
+  .tick { position: absolute; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+  .tick.in { background: #fff; box-shadow: none; }
+  .thumb { position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 2px var(--accent-fill), 0 1px 3px rgb(0 0 0 / 0.25); transition: left 0.15s; }
+  .lbls { position: relative; height: 16px; margin-top: 8px; }
+  .lbls span { position: absolute; transform: translateX(-50%); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .lbls span.first { transform: none; margin-left: -8px; }
+  .lbls span.last { transform: translateX(-100%); margin-left: 8px; }
+  .lbls span.cur { color: var(--text); font-weight: 600; }
+  .noeff { display: flex; gap: 6px; align-items: flex-start; margin: 0; font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .noeff svg { flex: none; margin-top: 2px; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (prefers-reduced-motion: reduce) {
+    .caret, .fill, .thumb, .chip, .autopill { transition: none; }
+    .skel i { animation: none; }
   }
-  .efforts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 4px 4px; }
-  .efforts button {
-    border: 1px solid var(--border);
-    background: var(--surface-2);
-    border-radius: 999px;
-    padding: 4px 10px;
-    font-size: 12px;
-    min-height: 30px;
-    cursor: pointer;
-  }
-  .efforts button.on { background: var(--accent-fill); border-color: var(--accent-fill); color: #17181c; font-weight: 600; }
-  .muted, .note { color: var(--muted); font-size: 12px; padding: 4px 8px; margin: 0; }
 </style>

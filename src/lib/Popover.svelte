@@ -13,6 +13,7 @@
     width = 300,
     label,
     role = 'menu',
+    bare = false,
     children,
   }: {
     open?: boolean;
@@ -20,6 +21,8 @@
     width?: number;
     label: string;
     role?: 'menu' | 'dialog' | 'listbox';
+    /** No padding or scrolling of its own: the content lays itself out (a list that scrolls + a fixed footer). */
+    bare?: boolean;
     children: Snippet;
   } = $props();
 
@@ -85,7 +88,7 @@
 </script>
 
 {#if open}
-  <div class="pop" bind:this={el} data-overlay {role} aria-label={label} tabindex="-1" style:top="{top}px" style:left="{left}px" style:width="{width}px" {onkeydown}>
+  <div class="pop" class:bare bind:this={el} data-overlay {role} aria-label={label} tabindex="-1" style:top="{top}px" style:left="{left}px" style:width="{width}px" {onkeydown}>
     {@render children()}
   </div>
 {/if}
@@ -105,6 +108,7 @@
     animation: popin 0.14s ease-out;
     outline: none;
   }
+  .pop.bare { padding: 0; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); }
   :global([data-theme='dark']) .pop { box-shadow: 0 18px 44px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.3); }
   @keyframes popin { from { opacity: 0; transform: translateY(-3px); } }
   @media (prefers-reduced-motion: reduce) { .pop { animation: none; } }

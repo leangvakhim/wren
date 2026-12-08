@@ -1,0 +1,56 @@
+/* Formulas in answers (math.svelte.ts). Shared by the app and the phone page. */
+.katex { font-size: 1.08em; text-rendering: auto; }
+.mathsrc { font-family: var(--mono, ui-monospace, monospace); font-size: 0.9em; color: var(--muted); overflow-wrap: anywhere; }
+.mathsrc.d { display: block; margin: 0.6em 0; }
+
+.mathblock { position: relative; display: block; margin: 0.75em 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.mathscroll {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 14px 16px;
+  border-radius: 10px;
+  scrollbar-width: thin;
+  /* a soft edge shows there's more to the side (covers move with the content) */
+  background:
+    linear-gradient(to right, var(--surface) 40%, transparent) left / 32px 100% no-repeat local,
+    linear-gradient(to left, var(--surface) 40%, transparent) right / 32px 100% no-repeat local,
+    linear-gradient(to right, rgb(0 0 0 / 0.1), transparent) left / 12px 100% no-repeat scroll,
+    linear-gradient(to left, rgb(0 0 0 / 0.1), transparent) right / 12px 100% no-repeat scroll;
+}
+.mathscroll:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mathblock .katex-display { margin: 0; }
+.mathblock .katex-display > .katex { font-size: 1.15em; }
+.mathcopy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  box-shadow: 0 0 0 1px var(--border);
+  opacity: 0;
+  transition: opacity 0.15s, background 0.15s, color 0.15s;
+}
+.mathblock:hover .mathcopy, .mathblock:focus-within .mathcopy, .mathcopy.copied { opacity: 1; }
+.mathcopy:hover { background: var(--surface-2); color: var(--text); }
+.mathcopy:focus-visible { opacity: 1; outline: 2px solid var(--accent); outline-offset: 1px; }
+.mathcopy.copied { color: var(--ok, var(--accent)); }
+@media (hover: none) { .mathcopy { opacity: 1; } }
+
+.matherr { display: block; margin: 0.75em 0; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 10px; background: var(--surface); }
+.matherr .why { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; color: var(--warn-text, var(--muted)); }
+.matherr .why svg { flex: none; }
+.matherr code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; background: none; padding: 0; }
+.matherr-i { text-decoration: underline wavy var(--status-warning, #fab219) 1px; text-underline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) { .mathcopy { transition: none; } }
