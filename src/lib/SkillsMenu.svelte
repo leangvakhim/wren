@@ -44,6 +44,11 @@
       codex: 'Design guide; React + Tailwind or HTML, live in the browser panel, every version kept',
       antigravity: 'Design guide sent with each message',
     },
+    illustrate: {
+      claude: 'Image guide; Claude draws everything as exact vector art (SVG). Wren exports PNG, TIFF, PDF, SVG',
+      codex: "Image guide; text and layout in SVG, pictures with Codex's built-in image generator. Wren exports PNG, TIFF, PDF, SVG",
+      antigravity: "Image guide sent with each message; pictures with Antigravity's image tool if it has one",
+    },
   };
 
   const current = $derived(skillById(mode));

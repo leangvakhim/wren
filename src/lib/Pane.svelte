@@ -7,6 +7,8 @@
   import PeckingWren from './PeckingWren.svelte';
   import ModelPicker from './ModelPicker.svelte';
   import SkillsMenu from './SkillsMenu.svelte';
+  import ImageSizeMenu from './ImageSizeMenu.svelte';
+  import { imageNote } from './imageSizes';
   import SkillIcon from './SkillIcon.svelte';
   import PaneHeader from './PaneHeader.svelte';
   import { SKILLS, matchSkills, slashQuery } from './skills';
@@ -239,7 +241,8 @@
    * After a turn: pages the AI wrote (any .html in its tool calls, or new
    * files in visuals/) get a card. In Visualize mode the newest opens by itself.
    * Designs (designs/) get a new version kept by Wren and a card saying which;
-   * in Design mode the newest opens by itself.
+   * in Design mode the newest opens by itself. Images (images/) the same, and
+   * Wren exports each new version (Illustrate mode opens the newest).
    */
   async function showNewVisuals() {
     if (!config.cwd) return;
@@ -254,7 +257,27 @@
         firstDesign ??= full;
       }
     } catch {}
-    if (firstDesign) browser?.refreshDesign();
+    // Pictures Codex's image tool saved this turn (Wren copies them into images/assets/).
+    const generated = messages
+      .slice(turnStart)
+      .filter((m) => m.role === 'tool' && !m.isError && /^(image_gen|generate_image|image_generation)$/i.test(m.text) && m.result && /[\\/]/.test(m.result))
+      .map((m) => m.result!.trim());
+    let firstImage: string | null = null;
+    try {
+      type ImageSnap = { path: string; file: string; version: number; export?: { files: string[]; width: number; height: number; dpi: number; note?: string | null } | null; error?: string | null };
+      const snaps = await invoke<ImageSnap[]>('image_snapshot', { cwd: config.cwd, since: Math.max(0, turnSentAt - 2000), generated });
+      for (const d of snaps) {
+        const full = fullPath(d.path);
+        designed.add(full);
+        const e = d.export;
+        const out = e ? ` · ${e.width} × ${e.height} px, ${e.dpi} dpi · exported ${e.files.map((f) => f.split('.').pop()!.toUpperCase()).join(', ')}` : '';
+        push({ role: 'visual', text: `${d.file} · version ${d.version}${out}`, detail: full });
+        if (e?.note) push({ role: 'notice', text: e.note });
+        if (d.error) push({ role: 'notice', text: `${d.file} couldn't be exported: ${d.error}` });
+        firstImage ??= full;
+      }
+    } catch {}
+    if (firstDesign || firstImage) browser?.refreshDesign();
     // Newest pages in visuals/ first, then any other .html the AI wrote.
     const paths = new Set<string>();
     try {
@@ -268,12 +291,13 @@
     let first: string | null = null;
     for (const full of paths) {
       // Designs only get a card when they have a new version (above).
-      if (designed.has(full) || /[\\/]designs[\\/][^\\/]+$/.test(full)) continue;
+      if (designed.has(full) || /[\\/](designs|images)[\\/][^\\/]+$/.test(full)) continue;
       push({ role: 'visual', text: full.split(/[\\/]/).pop() ?? full, detail: full });
       first ??= full;
     }
-    if (first || firstDesign) persist();
-    if (firstDesign && config.mode === 'design') openVisual(firstDesign);
+    if (first || firstDesign || firstImage) persist();
+    if (firstImage && config.mode === 'illustrate') openVisual(firstImage);
+    else if (firstDesign && config.mode === 'design') openVisual(firstDesign);
     else if (first && config.mode === 'visualize') openVisual(first);
   }
 
@@ -996,6 +1020,7 @@
     research: ['Compare the main ways to deploy a web app, with sources', 'What are the current best practices for passkeys?', 'Summarise recent research on remote work and productivity'],
     design: ['A pricing page with monthly and yearly plans', 'A settings window with tabs, in light and dark', 'A dashboard for daily sales'],
     visualize: ['Show how a hash map stores and finds keys', 'Animate how binary search narrows the range', 'Show how HTTPS sets up a secure connection'],
+    illustrate: ['A graphical abstract for the paper I attached', 'A workflow diagram of the method in the methods/ folder', 'A clean app icon of a wren on a branch'],
   };
   const starters = $derived(STARTERS[config.mode ?? ''] ?? STARTERS['']);
   function useStarter(t: string) {
@@ -1491,7 +1516,7 @@
       push({
         role: 'info',
         text: config.mode
-          ? `${MODES[config.mode].label} is on.${config.mode === 'research' ? ' The final report is also saved in the project folder under research/.' : ''}${config.mode === 'visualize' ? ' Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.' : ''}${config.mode === 'design' ? ' Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).' : ''}`
+          ? `${MODES[config.mode].label} is on.${config.mode === 'research' ? ' The final report is also saved in the project folder under research/.' : ''}${config.mode === 'visualize' ? ' Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.' : ''}${config.mode === 'design' ? ' Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).' : ''}${config.mode === 'illustrate' ? ' Describe the image, attach the paper or files, or name a folder. Pick a size with the size button. It is saved under images/, opens in the browser panel, every version is kept, and Wren exports PNG, TIFF, PDF and SVG to images/export/.' : ''}`
           : 'Back to normal mode.',
       });
       persist();
@@ -1813,6 +1838,8 @@
     const restored = designNote;
     designNote = null;
     if (restored) cliText = `(Note from Wren: ${restored})\n\n${cliText}`;
+    // Illustrate: the size and picture rule go with every message.
+    if (config.mode === 'illustrate') cliText = `${imageNote(config)}\n\n${cliText}`;
     try {
       await invoke('send_message', {
         paneId,
@@ -2211,7 +2238,7 @@
           <button class="ghost" onclick={pickFolder}>Choose folder…</button>
         {:else}
           <h2>
-            {#if currentSkill}What should {providerLabel} <em>{currentSkill.id === 'study' ? 'teach you' : currentSkill.id === 'research' ? 'research' : currentSkill.id === 'design' ? 'design' : 'explain visually'}</em>?
+            {#if currentSkill}What should {providerLabel} <em>{currentSkill.id === 'study' ? 'teach you' : currentSkill.id === 'research' ? 'research' : currentSkill.id === 'design' ? 'design' : currentSkill.id === 'illustrate' ? 'illustrate' : 'explain visually'}</em>?
             {:else}What should {providerLabel} do in <em>{folderName}</em>?{/if}
           </h2>
           <p>{currentSkill ? currentSkill.desc + '.' : PERM_LINE[config.permission]}</p>
@@ -2540,7 +2567,7 @@
         oninput={() => { slashOff = false; slashIdx = 0; }}
         aria-controls={slashList.length ? `${paneId}-slash` : undefined}
         onpaste={onPaste}
-        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : config.mode === 'design' ? `What should ${providerLabel} design?` : `Message ${providerLabel}`}
+        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : config.mode === 'design' ? `What should ${providerLabel} design?` : config.mode === 'illustrate' ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">
@@ -2548,6 +2575,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
         </button>
         <SkillsMenu bind:mode={config.mode} provider={config.provider} disabled={busy || missing} onchange={changeMode} />
+        {#if config.mode === 'illustrate'}<ImageSizeMenu bind:config provider={config.provider} disabled={missing} />{/if}
         <button class="chip fold" onclick={pickFolder} disabled={busy} title={config.cwd ? `Project folder: ${config.cwd}` : 'Choose a project folder'}>
           <FolderIcon cwd={config.cwd} />
           <span class="fold-n">{folderName || 'Choose folder'}</span>

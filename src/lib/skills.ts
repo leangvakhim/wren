@@ -16,6 +16,7 @@ export const SKILLS: Skill[] = [
   { id: 'research', group: 'Research', name: 'Deep research', desc: 'Searches the web widely, then saves a cited report in research/' },
   { id: 'design', group: 'Build', name: 'Design', desc: 'A polished UI or web page in designs/, live in the browser panel' },
   { id: 'visualize', group: 'Build', name: 'Visualize', desc: 'An animated explainer page in visuals/, opened in the browser panel' },
+  { id: 'illustrate', group: 'Build', name: 'Illustrate', desc: 'Graphical abstracts, figures, posters, illustrations and icons in images/, exported as PNG, TIFF, PDF, SVG' },
 ];
 
 export const skillById = (id: Mode | null | undefined) => SKILLS.find((s) => s.id === id);

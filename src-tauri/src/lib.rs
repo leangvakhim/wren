@@ -9,6 +9,7 @@ mod github;
 mod handoff;
 mod history;
 mod icons;
+mod images;
 mod limits;
 mod link;
 mod login;
@@ -268,7 +269,34 @@ async fn remove_own_icon(app: tauri::AppHandle, id: String) -> Result<(), String
 /// since `since` (ms). Returns the designs that got a new version.
 #[tauri::command]
 async fn design_snapshot(cwd: String, since: u64) -> Vec<designs::Snap> {
-    designs::snapshot(&cwd, since)
+    designs::snapshot(&designs::DESIGNS, &cwd, since)
+}
+
+/// Illustrate mode: after a turn, copy the pictures Codex's image tool saved
+/// (`generated`), keep a version of every image in <cwd>/images changed since
+/// `since` (ms) and export each to images/export.
+#[tauri::command]
+async fn image_snapshot(cwd: String, since: u64, generated: Vec<String>) -> Result<Vec<images::ImageSnap>, String> {
+    tauri::async_runtime::spawn_blocking(move || images::snapshot(&cwd, since, &generated)).await.map_err(|e| e.to_string())
+}
+
+/// Export the image at panel address `url` again (e.g. after editing it in
+/// the Code tab).
+#[tauri::command]
+async fn image_export(visuals: State<'_, browser::Visuals>, url: String) -> Result<images::Export, String> {
+    let file = visuals.file_for(&url).ok_or("This isn't an image in your project.")?;
+    tauri::async_runtime::spawn_blocking(move || images::export(&file)).await.map_err(|e| e.to_string())?
+}
+
+/// Show the exports of the image at panel address `url` in Finder / Explorer.
+#[tauri::command]
+fn image_reveal(visuals: State<'_, browser::Visuals>, url: String) -> Result<(), String> {
+    let file = visuals.file_for(&url).ok_or("This isn't an image in your project.")?;
+    let Some(info) = designs::info(&file).filter(|i| *i.shelf == designs::IMAGES) else {
+        return Err("This isn't an image in your project.".into());
+    };
+    let png = info.designs.join(images::EXPORT_DIR).join(format!("{}.png", info.name));
+    browser::reveal(if png.is_file() { &png } else { &file })
 }
 
 #[derive(serde::Serialize)]
@@ -283,6 +311,8 @@ struct DesignVersionView {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DesignView {
+    /// "design" or "image".
+    kind: &'static str,
     name: String,
     /// The design file's address (None if it was deleted).
     current: Option<String>,
@@ -306,7 +336,7 @@ async fn design_info(visuals: State<'_, browser::Visuals>, url: String) -> Resul
     for v in &info.versions {
         versions.push(DesignVersionView { n: v.n, url: visuals.url_in(info.designs.clone(), &address(&v.path)?).await?, at: v.at });
     }
-    Ok(Some(DesignView { name: info.name, current, versions, shown: info.shown, edited: info.edited }))
+    Ok(Some(DesignView { kind: info.shelf.noun, name: info.name, current, versions, shown: info.shown, edited: info.edited }))
 }
 
 /// Make the version at panel address `url` the design again. Returns the
@@ -315,6 +345,11 @@ async fn design_info(visuals: State<'_, browser::Visuals>, url: String) -> Resul
 async fn design_restore(visuals: State<'_, browser::Visuals>, url: String) -> Result<String, String> {
     let file = visuals.file_for(&url).ok_or("This isn't a saved version of a design.")?;
     let target = designs::restore(&file)?;
+    if designs::info(&target).is_some_and(|i| *i.shelf == designs::IMAGES) {
+        // The exports follow the image (a failed export doesn't undo the restore).
+        let t = target.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || images::export(&t)).await;
+    }
     let root = target.parent().ok_or("Bad path")?.to_path_buf();
     let name = std::path::PathBuf::from(target.file_name().ok_or("Bad path")?);
     visuals.url_in(root, &name).await
@@ -976,6 +1011,9 @@ pub fn run() {
             design_snapshot,
             design_info,
             design_restore,
+            image_snapshot,
+            image_export,
+            image_reveal,
             answer_approval,
             answer_question,
             carry_session,

@@ -25,10 +25,16 @@ export interface PaneConfig {
   githubAccountId?: string;
   /** "Browser for the AI": the CLI gets a browser tool (Playwright MCP) in this pane. */
   aiBrowser?: boolean;
+  /** Illustrate: the image size (a preset id from imageSizes.ts, 'auto' or 'custom'). */
+  imageSize?: string;
+  /** Illustrate, size 'custom'. */
+  imageCustom?: { w: number; h: number; unit: 'px' | 'mm' | 'in'; dpi: number };
+  /** Illustrate: may the AI use an image model for pictures (null = the size's default). */
+  imageAi?: boolean | null;
 }
 
-/** Study / Deep research / Visualize / Design (see the "+" menu in the message box). */
-export type Mode = 'study' | 'research' | 'visualize' | 'design';
+/** Study / Deep research / Visualize / Design / Illustrate (the Skills menu in the message box). */
+export type Mode = 'study' | 'research' | 'visualize' | 'design' | 'illustrate';
 
 export const MODES: Record<Mode, { label: string; hint: string }> = {
   study: { label: 'Study', hint: 'Tutor mode: explains step by step, gives hints before answers and checks your understanding.' },
@@ -43,6 +49,10 @@ export const MODES: Record<Mode, { label: string; hint: string }> = {
   design: {
     label: 'Design',
     hint: 'Designs UIs and web pages (HTML or React with Tailwind, icons and charts) like Claude artifacts: saved in designs/, shown live in the browser panel, every version kept.',
+  },
+  illustrate: {
+    label: 'Illustrate',
+    hint: 'Makes images (graphical abstracts, figures, posters, illustrations, icons) from your prompt, files or a folder: saved in images/, every version kept, exported as PNG, TIFF, PDF and SVG.',
   },
 };
 

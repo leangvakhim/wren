@@ -23,6 +23,30 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.7
+
+**Illustrate: images for papers, posters and more.** A new skill makes
+graphical abstracts, figures, posters, illustrations and icons, and exports
+them ready to submit.
+
+### New
+- **Illustrate skill** (Skills menu or `/illustrate`): describe the image,
+  attach the paper, data or a style image, or name a folder in the project.
+  The AI writes the image to `images/` and it opens in the browser panel. Text,
+  labels and arrows are drawn as vector art, so every word is spelled right.
+  With Codex, pictures inside the image can come from its built-in image
+  generator. Claude draws everything as vector art.
+- **Sizes**: a size button in the message box with journal graphical
+  abstracts (Elsevier, Cell Press, ACS TOC, MDPI), paper figures, posters
+  (A0, A1, 48 × 36 in), pages, slides, social posts, icons and a custom size
+  in px, mm or inches at 150, 300 or 600 dpi. Journal sizes come with the
+  journal's rules and its AI-image policy. They start with AI-painted pictures
+  off, because several publishers don't allow them.
+- **Exports**: after each answer Wren keeps a version of every image (‹ › in
+  the panel, Restore) and exports it to `images/export/` as PNG and TIFF with
+  the right dpi stored in the file, a vector PDF and an editable SVG with its
+  pictures built in. **Export** and **Show in Finder** sit in the panel's bar.
+
 ## 0.3.6
 
 **Formulas that read like a textbook, and a cleaner model menu.** Wren now

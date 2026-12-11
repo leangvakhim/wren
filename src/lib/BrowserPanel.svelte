@@ -56,7 +56,7 @@
   const REVEAL = navigator.userAgent.includes('Mac') ? 'Show in Finder' : navigator.userAgent.includes('Windows') ? 'Show in Explorer' : 'Show in folder';
 
   // ---- design versions ----
-  type DesignView = { name: string; current: string | null; versions: { n: number; url: string; at: number }[]; shown: number | null; edited: boolean };
+  type DesignView = { kind: 'design' | 'image'; name: string; current: string | null; versions: { n: number; url: string; at: number }[]; shown: number | null; edited: boolean };
   let design = $state<DesignView | null>(null);
   let restoring = $state(false);
   /** The places ‹ › step through: the kept versions, the newest being the design file itself. */
@@ -87,6 +87,29 @@
     }
   }
 
+  // ---- image exports (Illustrate mode) ----
+  let exporting = $state(false);
+  async function exportImage() {
+    if (exporting) return;
+    exporting = true;
+    try {
+      await flushSave();
+      const e = await invoke<{ files: string[]; width: number; height: number; dpi: number; note?: string | null }>('image_export', { url: pageUrl });
+      say(`✓ Exported ${e.width} × ${e.height} px at ${e.dpi} dpi${e.note ? `. ${e.note}` : ''}`);
+    } catch (err) {
+      say(String(err));
+    } finally {
+      exporting = false;
+    }
+  }
+  async function revealExports() {
+    try {
+      await invoke('image_reveal', { url: pageUrl });
+    } catch (err) {
+      say(String(err));
+    }
+  }
+
   /** The AI made a new version: update the bar. */
   export function refreshDesign() {
     void loadDesign();
@@ -106,8 +129,9 @@
       const url = await invoke<string>('design_restore', { url: pageUrl });
       const file = decodeURIComponent(url.split('/').pop() ?? design.name);
       await go(url, true);
-      say(`✓ Version ${n} is the design again`);
-      onrestore?.(`the user restored an earlier version (version ${n}) of the design designs/${file} in Wren's version history. The file now holds that version again; read it before changing it.`);
+      const kind = design?.kind ?? 'design';
+      say(`✓ Version ${n} is the ${kind} again`);
+      onrestore?.(`the user restored an earlier version (version ${n}) of the ${kind} ${kind === 'image' ? 'images' : 'designs'}/${file} in Wren's version history. The file now holds that version again; read it before changing it.`);
     } catch (e) {
       say(String(e));
     } finally {
@@ -381,9 +405,13 @@
   </form>
   {#if loading}<div class="progress" aria-hidden="true"></div>{/if}
   {#if design && created && stops.length}
-    <div class="designbar" class:old={viewingOld} role="group" aria-label="Design versions">
-      <span class="dname" title={`Design: designs/${design.name}`}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3.5-3.6 3.5h-2.1a1.8 1.8 0 0 0-1.3 3.1c.4.4.6.9.6 1.4 0 .6-.5 1-1.1 1z" /><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none" /></svg>
+    <div class="designbar" class:old={viewingOld} role="group" aria-label={design.kind === 'image' ? 'Image versions' : 'Design versions'}>
+      <span class="dname" title={design.kind === 'image' ? `Image: images/${design.name}` : `Design: designs/${design.name}`}>
+        {#if design.kind === 'image'}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" /></svg>
+        {:else}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21a9 9 0 1 1 9-9c0 2.2-1.8 3.5-3.6 3.5h-2.1a1.8 1.8 0 0 0-1.3 3.1c.4.4.6.9.6 1.4 0 .6-.5 1-1.1 1z" /><circle cx="7.5" cy="11" r="1.2" fill="currentColor" stroke="none" /><circle cx="10.5" cy="7" r="1.2" fill="currentColor" stroke="none" /><circle cx="15" cy="7.5" r="1.2" fill="currentColor" stroke="none" /></svg>
+        {/if}
         <span>{design.name}</span>
       </span>
       {#if stops.length > 1}
@@ -402,11 +430,16 @@
       </span>
       {#if viewingOld}
         {#if design.current}
-          <button type="button" class="ghost cb" onclick={() => go(design!.current!, true)} title="Back to the design as it is now">Latest</button>
+          <button type="button" class="ghost cb" onclick={() => go(design!.current!, true)} title={`Back to the ${design.kind} as it is now`}>Latest</button>
         {/if}
-        <button type="button" class="primary sm" onclick={restoreVersion} disabled={restoring} title="Make this version the design again (the current one is kept as a version too)">
+        <button type="button" class="primary sm" onclick={restoreVersion} disabled={restoring} title={`Make this version the ${design.kind} again (the current one is kept as a version too)`}>
           {restoring ? 'Restoring…' : 'Restore'}
         </button>
+      {:else if design.kind === 'image' && design.current}
+        <button type="button" class="ghost cb" onclick={exportImage} disabled={exporting} title="Export PNG, TIFF, PDF and SVG to images/export/ again (e.g. after editing in the Code tab)">
+          {exporting ? 'Exporting…' : 'Export'}
+        </button>
+        <button type="button" class="ghost cb" onclick={revealExports} title="The exported files in images/export/">{REVEAL}</button>
       {/if}
     </div>
   {/if}

@@ -88,6 +88,7 @@ export function stepLabel(m: ChatMsg): { label: string; subject: string } {
   if (['websearch', 'web_search', 'search_web'].includes(n)) return { label: 'Searched the web', subject: d };
   if (['webfetch', 'read_url_content', 'fetch'].includes(n)) return { label: 'Read a web page', subject: d };
   if (['agent', 'task'].includes(n)) return { label: 'Ran a sub-agent', subject: d };
+  if (['image_gen', 'generate_image', 'image_generation'].includes(n)) return { label: 'Made a picture', subject: d };
   if (['todowrite', 'taskcreate', 'taskupdate'].includes(n)) return { label: 'Updated tasks', subject: '' };
   return { label: `Used ${name}`, subject: d };
 }

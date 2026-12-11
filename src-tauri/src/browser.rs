@@ -27,6 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::designs;
+use crate::images;
 
 /// The folder (inside the project) where Visualize mode saves its pages.
 pub const VISUALS_DIR: &str = "visuals";
@@ -193,8 +194,8 @@ pub fn page_in_project(cwd: &str, path: &str) -> Result<(PathBuf, PathBuf), Stri
         return Err("Only pages inside this pane's project folder can be opened.".into());
     }
     let ext = full.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if !matches!(ext.as_str(), "html" | "htm" | "svg" | "jsx" | "tsx") || !full.is_file() {
-        return Err("Only .html and .svg pages (and React designs, .jsx/.tsx) can be opened in Wren's browser.".into());
+    if !matches!(ext.as_str(), "html" | "htm" | "svg" | "jsx" | "tsx" | "png" | "jpg" | "jpeg" | "webp" | "gif") || !full.is_file() {
+        return Err("Only .html and .svg pages, React designs (.jsx/.tsx) and pictures can be opened in Wren's browser.".into());
     }
     let root = full.parent().ok_or("Bad path")?.to_path_buf();
     let name = PathBuf::from(full.file_name().ok_or("Bad path")?);
@@ -324,9 +325,19 @@ async fn serve(mut stream: TcpStream, roots: Arc<Mutex<HashMap<String, PathBuf>>
         return;
     };
     // A React design: Wren's page that renders it (`?raw` = the source itself).
-    let raw = target.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == "raw"));
+    // An image in images/: Wren's viewer page, which shows `?view` (an SVG
+    // with its pictures built in).
+    let flag = |f: &str| target.split_once('?').is_some_and(|(_, q)| q.split('&').any(|p| p == f));
+    let (raw, view) = (flag("raw"), flag("view"));
+    let image = !raw && matches!(designs::place(&file), Some(designs::Place::Current { shelf, .. } | designs::Place::Version { shelf, .. }) if *shelf == designs::IMAGES);
     let (data, mime) = if designs::is_react(&file) && !raw {
         (design_page(&file).into_bytes(), "text/html; charset=utf-8")
+    } else if image && !view {
+        (images::image_page(&file).into_bytes(), "text/html; charset=utf-8")
+    } else if image && file.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        let file = file.clone();
+        let data = tokio::task::spawn_blocking(move || std::fs::read(&file).map(|d| images::self_contained(&file, d)).unwrap_or_default()).await.unwrap_or_default();
+        (data, "image/svg+xml")
     } else {
         let data = match tokio::fs::metadata(&file).await {
             Ok(m) if m.len() <= MAX_SERVE_BYTES => tokio::fs::read(&file).await.unwrap_or_default(),

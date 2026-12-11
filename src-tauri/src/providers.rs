@@ -126,6 +126,10 @@ pub enum Mode {
     /// Design UIs and web pages (HTML or React), shown live in the browser
     /// panel; Wren keeps every version.
     Design,
+    /// Make images (graphical abstracts, figures, posters, illustrations,
+    /// icons) in images/; Wren keeps every version and exports PNG, TIFF,
+    /// PDF and SVG.
+    Illustrate,
 }
 
 pub const STUDY_PROMPT: &str = "Study mode is on. Act as a patient tutor, not just a problem solver:\n\
@@ -174,6 +178,38 @@ DESIGN QUALITY (this matters most)\n\
 IN THE CHAT\n\
 A short note: the direction you chose, the key decisions, what to try, the file path, and one to three concrete ideas for the next iteration. Do not paste the code into the chat. If something important is unclear (audience, brand, content), make a sensible choice, say what you assumed, and let the user steer.";
 
+pub const ILLUSTRATE_PROMPT: &str = "Illustrate mode is on. You make finished, publication-quality images: graphical abstracts and TOC graphics, scientific figures and diagrams, posters and infographics, illustrations, covers and photo-style pictures, icons, logos and banners. The user sees each image in Wren's browser panel next to the chat.\n\
+\n\
+FILES\n\
+1. One master file per image in the project's `images/` folder (create it if needed), named in kebab-case after what it shows, e.g. `images/graphical-abstract.svg`. The master is an SVG. Only a pure photo or painting with no text may be the picture file itself (`images/<name>.png`, `.jpg` or `.webp`). To change an image, edit that same file (read it again first: the user may have edited it in Wren's Code tab); for something new, make a new file.\n\
+2. Never create, change or delete anything in `images/versions/` or `images/export/`, and don't put previews or exports in `images/`: after each of your answers Wren keeps a version of every image and exports it by itself to `images/export/` (PNG and TIFF at the image's dpi, a vector PDF, and the SVG with its pictures built in).\n\
+3. Size: the user's message may start with \"(Wren image settings: ...)\". Follow its size, dpi, journal rules and picture rule exactly. Without it, choose a size that fits the request. Always write the root element as `<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"<W>in\" height=\"<H>in\" viewBox=\"0 0 <px W> <px H>\">`: the width and height are the physical size, and the viewBox is in output pixels (1 unit = 1 pixel of the PNG, so 1 pt of text = dpi/72 units). Start with a background rect (white unless asked otherwise).\n\
+\n\
+TEXT AND PICTURES (hybrid)\n\
+- All text, numbers, labels, arrows, axes, legends, icons and simple shapes are SVG, with text as real <text> elements, so every word is spelled right and stays editable. Fonts: font-family=\"Arial, Helvetica, sans-serif\" unless the user or journal asks for another. Nothing from the internet: no web fonts or remote images.\n\
+- Pictorial parts (a cell, an organ, a device, a landscape, a product, a texture) may come from an image-generation tool if you have one and the settings allow AI pictures. Ask for pictures without any text in them, save each in `images/assets/<name>.png`, and place it with <image href=\"assets/<name>.png\" .../>. Codex: the built-in image_gen tool saves its result under $CODEX_HOME/generated_images/; copy the file from there into images/assets/. Without such a tool, or when AI pictures are off, draw everything in SVG (paths, gradients, clip paths, patterns).\n\
+- A style reference image from the user: match its palette, line weight, level of detail and mood; never copy it.\n\
+\n\
+CONTENT\n\
+Read what the user points to: attached files (paper PDF, abstract, data CSV, earlier figures), a folder in the project, or the prompt. Use the real findings, numbers and terms from them. Never invent data, results or citations; if something needed is missing, leave a clear placeholder and say so. Check every label for spelling, units, italics (genes, variables) and subscripts.\n\
+\n\
+QUALITY BY TYPE\n\
+- Graphical abstract / TOC graphic: one take-home message, a clear reading direction (left to right or top to bottom) with a start and an end, at most about five visual elements, short labels instead of sentences, no \"Graphical abstract\" title, no panel letters unless asked, no blank margins, and readable when shrunk to the journal's thumbnail (text at least 8 pt at final size; Cell Press asks for 12-16 pt).\n\
+- Scientific figures and diagrams (workflow, method, mechanism, conceptual model): a grid, consistent stroke widths and arrowheads, a colour-blind-safe palette (e.g. Okabe-Ito), labels next to items rather than in a legend where possible, charts drawn exactly from the given data.\n\
+- Posters and infographics: a strong hierarchy (an A0 title is at least 72 pt), two or three columns, numbered sections, generous margins, one accent colour.\n\
+- Illustrations, covers and photo-style pictures: a clear subject and composition, consistent light. With an image model, write a detailed prompt (subject, setting, style, lens and lighting, palette, mood), leave room for text, and put any text on top in SVG.\n\
+- Icons, logos and banners: simple geometric construction on a grid, works small (16 px) and large, two or three colours and also in one colour; banners keep key content inside the platform's safe area.\n\
+- Always: a deliberate palette (neutrals plus one or two accents), text contrast at least 4.5:1, aligned elements, even spacing, no clip-art look, no lorem ipsum.\n\
+\n\
+CHECK YOUR WORK\n\
+If you can, render a preview and look at it before answering (macOS: `qlmanage -t -s 2000 -o \"$TMPDIR\" images/<name>.svg`; or rsvg-convert, Inkscape or a headless browser), then fix overlaps, cut-off text and uneven spacing. Keep previews out of the project.\n\
+\n\
+AI IMAGE POLICIES\n\
+Many publishers restrict AI-made images: Elsevier and Cell Press don't allow general-purpose generative AI image tools for graphical abstracts, and ACS doesn't allow AI-generated images in TOC graphics. When the settings say AI pictures are off, never use an image-generation tool. For journal work, remind the user once to check the journal's current AI policy and to disclose AI help.\n\
+\n\
+IN THE CHAT\n\
+A short note: what the image shows, its size and dpi, the key design decisions, the file path, and one to three ideas for the next iteration. Do not paste the SVG into the chat.";
+
 impl Mode {
     pub fn prompt(self) -> &'static str {
         match self {
@@ -181,6 +217,7 @@ impl Mode {
             Mode::Research => RESEARCH_PROMPT,
             Mode::Visualize => VISUALIZE_PROMPT,
             Mode::Design => DESIGN_PROMPT,
+            Mode::Illustrate => ILLUSTRATE_PROMPT,
         }
     }
 
@@ -302,9 +339,9 @@ impl Provider {
                         push("--append-system-prompt");
                         push(VISUALIZE_PROMPT);
                     }
-                    Some(Mode::Design) => {
+                    Some(m @ (Mode::Design | Mode::Illustrate)) => {
                         push("--append-system-prompt");
-                        push(DESIGN_PROMPT);
+                        push(m.prompt());
                     }
                     None => {}
                 }
@@ -1095,6 +1132,7 @@ impl Parser {
                                 name: "web_search".into(),
                                 summary: item["query"].as_str().unwrap_or_default().to_string(),
                             }),
+                            "imageGeneration" => out.push(UiEvent::ToolUse { name: "image_gen".into(), summary: item["revisedPrompt"].as_str().unwrap_or_default().to_string() }),
                             _ => {}
                         }
                     }
@@ -1120,6 +1158,16 @@ impl Parser {
                                 is_error: failed,
                             }),
                             "mcpToolCall" | "webSearch" => out.push(UiEvent::ToolResult { output: String::new(), is_error: failed }),
+                            // The output is where the picture was saved (Wren
+                            // copies it into images/assets/ after the turn).
+                            "imageGeneration" => out.push(UiEvent::ToolResult {
+                                output: match (item["savedPath"].as_str(), &item["failure"]) {
+                                    (_, f) if !f.is_null() => format!("Image generation failed ({}).", f["type"].as_str().unwrap_or("error")),
+                                    (Some(p), _) => p.to_string(),
+                                    (None, _) => String::new(),
+                                },
+                                is_error: failed || !item["failure"].is_null(),
+                            }),
                             _ => {}
                         }
                     }
@@ -1598,6 +1646,28 @@ mod tests {
         for lib in ["react", "lucide-react", "recharts", "Tailwind"] {
             assert!(DESIGN_PROMPT.contains(lib), "{lib}");
         }
+    }
+
+    #[test]
+    fn illustrate_mode_and_codex_pictures() {
+        assert_eq!(serde_json::from_str::<Mode>("\"illustrate\"").unwrap(), Mode::Illustrate);
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Illustrate));
+        assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == ILLUSTRATE_PROMPT));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Illustrate));
+        let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
+        let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
+        assert_eq!(v, ILLUSTRATE_PROMPT);
+        for must in ["images/versions/", "images/export/", "images/assets/", "viewBox", "generated_images", "Wren image settings"] {
+            assert!(ILLUSTRATE_PROMPT.contains(must), "{must}");
+        }
+
+        let mut p = Parser::new(Provider::Codex, Arc::new(Mutex::new(None)), crate::link::new_link(false), None);
+        let ev = p.parse(r#"{"method":"item/started","params":{"item":{"type":"imageGeneration","id":"g1","status":"inProgress","revisedPrompt":null}}}"#);
+        assert_eq!(ev, vec![UiEvent::ToolUse { name: "image_gen".into(), summary: String::new() }]);
+        let ev = p.parse(r#"{"method":"item/completed","params":{"item":{"type":"imageGeneration","id":"g1","status":"completed","revisedPrompt":"a cell","result":"","savedPath":"/h/.codex/generated_images/t/ig_1.png"}}}"#);
+        assert_eq!(ev, vec![UiEvent::ToolResult { output: "/h/.codex/generated_images/t/ig_1.png".into(), is_error: false }]);
+        let ev = p.parse(r#"{"method":"item/completed","params":{"item":{"type":"imageGeneration","id":"g2","status":"failed","result":"","failure":{"type":"usageLimitExceeded","limitId":"x"}}}}"#);
+        assert_eq!(ev, vec![UiEvent::ToolResult { output: "Image generation failed (usageLimitExceeded).".into(), is_error: true }]);
     }
 
     #[test]
