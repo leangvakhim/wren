@@ -13,6 +13,7 @@ Still unverified on the Mac: real plan-limit numbers from signed-in accounts (sh
 
 ## Next steps
 
+- Cleanup rule (2026-12-12): written in CLAUDE.md. The user also wants it as a Wren feature (to build as its own task): a Settings switch, "Clean up after each task", off by default, that tells the pane's AI to stop the processes it started and run the project's clean command (e.g. `cargo clean`), keeping node_modules, with one short report line.
 - Skills + lean memory (0.3.8): try real turns: Ask me first with Codex/Antigravity (the ```wren-questions form) and Claude (5 questions in 2+ forms); Split on a project with a big CLAUDE.md and long test files.
 
 - Illustrate (0.3.7): try a real turn with Codex (image_gen + savedPath copy) and Claude (vector only); check the viewer in the native panel.

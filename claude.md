@@ -1,9 +1,7 @@
 # claude.md — Wren project memory
 
-This file is Claude's working memory for the Wren project. It is kept short on
-purpose: the details live in the **`claude/` folder**, one file per part of
-Wren. Read this file first, then open **only** the `claude/` file(s) that
-relate to the task or question (see the index below). Don't read them all.
+The user's rules and the must-know rules are below. Everything else lives in
+`.wren/memory/`: read the index, then only the files the task needs.
 
 ## Ground rules (from the user)
 
@@ -26,11 +24,24 @@ relate to the task or question (see the index below). Don't read them all.
     app UI: `npm run check`; phone: `npm run check:phone`). Pipe long output
     through `tail` / `grep` so only problems show.
   - CI runs the full suite on every push, so it remains the safety net.
+- **Clean up after every task** (rule set 2026-12-12, the disk filled up
+  before):
+  - Stop every process the task started: cargo/rustc, `tauri dev`, `vite`,
+    `/tmp/wren-pw` servers, Playwright browsers, local relay, fake-wren.
+    **Never** stop the installed Wren (`/Applications/Wren.app`) or the
+    `claude`/`codex`/`agy` processes it runs (those are the user's panes).
+  - Delete build/test output: `cargo clean` in `src-tauri/` (whole target) and
+    in `relay/` if it has a target; `build/`, `.svelte-kit/`, `relay/public/`,
+    `website/dist/`; screenshots/traces/logs in `/tmp/wren-pw` (keep its
+    `.cjs`/`.js` scripts, `mock.js` and `node_modules`).
+  - Keep `node_modules/` everywhere and the runner's `~/actions-runner`.
+  - Release tasks: clean only after the release commit is pushed.
+  - End with one line, e.g. `Cleaned: target (5.5 GB), stopped vite.`
 - Keep the memory up to date at the end of every session:
-  - add one line to the newest `claude/log-YYYY-MM.md` (new month = new file),
-  - update `claude/status.md`,
+  - add one line to the newest `.wren/memory/log-YYYY-MM.md` (new month = new file),
+  - update `.wren/memory/status.md`,
   - put what was built/decided into the matching topic file (or a new topic
-    file, added to the index below). Keep files short; split one that grows
+    file, added to `.wren/memory/index.md`). Keep files short; split one that grows
     past ~60 lines.
 
 ## Project summary
@@ -62,26 +73,4 @@ and shows the events as a chat. Up to 4 panes.
   file). Wren never reads or stores the CLIs' login tokens. No automatic
   account rotation.
 
-## Index of `claude/`
-
-| File | Read it when the question is about |
-|---|---|
-| `claude/status.md` | What's done, what waits for the user, what is unverified, next steps |
-| `claude/decisions.md` | Framework, name/logo, secrets, privacy, vendor policy, accounts per AI, phases |
-| `claude/core.md` | Sessions, CLI flags + parsers (`providers.rs`), commands, CSP/security, models, history, pricing |
-| `claude/accounts.md` | AI accounts, profiles, sign-in PTY, GitHub accounts |
-| `claude/limits.md` | Limit handling (switch/wait), Usage window, plan limits, Study / Deep research modes |
-| `claude/turns.md` | Turn lifecycle, approvals, question forms, switching AI/account, folder change, Codex private chats, background turns, pause, edit/rewind |
-| `claude/chat.md` | Chat UI: steps, attachments, close pane, message box, notifications, jump to end, KaTeX formulas, model menu, sidebar resize |
-| `claude/browser.md` | Browser panel, AI browser (MCP), Visualize, Code tab, Design mode, folder icons |
-| `claude/skills-memory.md` | Skills menu (combine, custom, Ask first / Plan / Review / Tests / Explain), lean project memory (`.wren/memory/`, Split bar, targeted tests) |
-| `claude/illustrate.md` | Illustrate skill: images/, size presets + journal rules, exports (PNG/TIFF dpi, PDF, SVG), Codex image_gen |
-| `claude/release.md` | Release workflow, updater, Reset Wren, update popup, CI/CD, private source + `wren-releases`, Mac runner |
-| `claude/servers.md` | Website (wren.leangvakhim.com) and the feedback server |
-| `claude/phone.md` | Phone link: first build (crypto, protocol, bridge, phone page, push) |
-| `claude/phone-relay.md` | Hosted relay, phone extras, 2FA lock, reconnect with the Wren id |
-| `claude/log-2026-11.md`, `claude/log-2026-12.md` | Session history (only when the past of a decision matters) |
-
-The UI window redesigns of 2026-12-07 (Accounts, Settings/Usage/Privacy/Phone/
-Feedback, pane header + composer + top bar) are described in
-`claude/log-2026-12.md`.
+@.wren/memory/index.md
