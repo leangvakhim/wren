@@ -112,7 +112,7 @@
   </label>
 
   <label class="field">
-    <span>Mode</span>
+    <span>Skill</span>
     <select
       value={mode ?? ''}
       disabled={locked}

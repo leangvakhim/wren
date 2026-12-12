@@ -181,6 +181,16 @@
         </div>
       </div>
     {/if}
+    <div class="w-label">Saving tokens</div>
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="t">
+          <b>Lean project memory</b>
+          <small>The AIs keep project notes in small files in .wren/memory/ and read only the ones a task needs, and run only the tests for what they changed. New projects get the starter files; projects with one big CLAUDE.md / AGENTS.md or large test files offer to split them.</small>
+        </div>
+        <Switch bind:checked={settings.leanMemory} label="Lean project memory" onchange={saveSettings} />
+      </div>
+    </div>
   {:else if tab === 'notifications'}
     <div class="w-card">
       <div class="w-srow">

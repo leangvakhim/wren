@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::events::UiEvent;
 use crate::attachments::Outgoing;
 use crate::link::{new_link, reply, reply_answers, reply_switched, Answers, Decision, Link};
-use crate::providers::{codex_history_items, codex_thread_request, HistoryTurn, Mode, Parser, Permission, Provider};
+use crate::providers::{codex_history_items, codex_thread_request, HistoryTurn, Parser, Permission, Provider, Skills};
 
 pub const MAX_PANES: usize = 4;
 const MAX_STDERR_LINES: usize = 200;
@@ -36,9 +36,9 @@ pub struct PaneConfig {
     /// Effort tier (None/empty = the model's default).
     #[serde(default)]
     pub effort: Option<String>,
-    /// Study / Deep research (None = normal).
+    /// The skills that are on (any mix) and the lean-memory rule.
     #[serde(default)]
-    pub mode: Option<Mode>,
+    pub skills: Skills,
     /// GitHub account that gh and git use in this pane (None = the
     /// computer's normal setup).
     #[serde(default)]
@@ -208,8 +208,9 @@ impl Manager {
             return Err(e.clone());
         }
         let provider = s.cfg.provider;
-        let text = match (provider, s.cfg.mode) {
-            (Provider::Antigravity, Some(m)) => m.wrap_message(&text),
+        let text = match provider {
+            // The first message a new process gets also carries the memory rule.
+            Provider::Antigravity => s.cfg.skills.wrap_message(&text, !s.is_running()),
             _ => text,
         };
         if !s.is_running() {
@@ -332,13 +333,17 @@ impl Manager {
         Ok(())
     }
 
-    /// Turn Study / Deep research on or off WITHOUT losing the conversation
-    /// (the CLI restarts with the new flags and resumes the same session).
-    pub fn set_mode(&self, pane_id: &str, mode: Option<Mode>) -> Result<(), String> {
+    /// Turn skills (or the lean-memory rule) on or off WITHOUT losing the
+    /// conversation (the CLI restarts with the new instructions and resumes
+    /// the same session).
+    pub fn set_skills(&self, pane_id: &str, skills: Skills) -> Result<(), String> {
         let mut map = self.sessions.lock().map_err(|e| e.to_string())?;
         let s = map.get_mut(pane_id).ok_or("unknown pane")?;
+        if s.cfg.skills == skills {
+            return Ok(());
+        }
         s.kill();
-        s.cfg.mode = mode;
+        s.cfg.skills = skills;
         Ok(())
     }
 
@@ -479,7 +484,7 @@ fn spawn(s: &mut Session) -> Result<(), String> {
         resume.as_deref(),
         s.cfg.model.as_deref(),
         s.cfg.effort.as_deref(),
-        s.cfg.mode,
+        &s.cfg.skills,
     ));
     let rewind = s.rewind.take().filter(|_| resume.is_some());
     if provider == Provider::Claude
@@ -899,7 +904,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -936,7 +941,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1008,7 +1013,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1065,7 +1070,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1120,7 +1125,7 @@ mod tests {
                 account_id: None,
                 model: None,
                 effort: None,
-                mode: None,
+                skills: Skills::default(),
                 github_account_id: None,
                 ai_browser: false,
             codex_private: false,
@@ -1176,7 +1181,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1230,7 +1235,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1287,7 +1292,7 @@ mod tests {
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: true,
@@ -1355,7 +1360,7 @@ mod tests {
             account_id: None,
             model: Some("opus".into()),
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1407,7 +1412,7 @@ mod tests {
             account_id: None,
             model: Some("haiku".into()),
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1450,7 +1455,7 @@ mod tests {
             account_id: None,
             model: Some("haiku".into()),
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1537,7 +1542,7 @@ done
             account_id: None,
             model: None,
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,
@@ -1674,7 +1679,7 @@ done
             account_id: None,
             model: (provider == Provider::Claude).then(|| "haiku".into()),
             effort: None,
-            mode: None,
+            skills: Skills::default(),
             github_account_id: None,
             ai_browser: false,
             codex_private: false,

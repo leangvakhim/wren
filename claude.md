@@ -74,6 +74,7 @@ and shows the events as a chat. Up to 4 panes.
 | `claude/turns.md` | Turn lifecycle, approvals, question forms, switching AI/account, folder change, Codex private chats, background turns, pause, edit/rewind |
 | `claude/chat.md` | Chat UI: steps, attachments, close pane, message box, notifications, jump to end, KaTeX formulas, model menu, sidebar resize |
 | `claude/browser.md` | Browser panel, AI browser (MCP), Visualize, Code tab, Design mode, folder icons |
+| `claude/skills-memory.md` | Skills menu (combine, custom, Ask first / Plan / Review / Tests / Explain), lean project memory (`.wren/memory/`, Split bar, targeted tests) |
 | `claude/illustrate.md` | Illustrate skill: images/, size presets + journal rules, exports (PNG/TIFF dpi, PDF, SVG), Codex image_gen |
 | `claude/release.md` | Release workflow, updater, Reset Wren, update popup, CI/CD, private source + `wren-releases`, Mac runner |
 | `claude/servers.md` | Website (wren.leangvakhim.com) and the feedback server |

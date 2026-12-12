@@ -16,6 +16,11 @@ export interface Settings {
    * in the Codex app); Wren's saved copy is the only one.
    */
   codexPrivate: boolean;
+  /**
+   * Lean project memory: the AIs keep project notes in small files in
+   * .wren/memory/ and run only the related tests (saves tokens).
+   */
+  leanMemory: boolean;
 }
 
 export interface NotifySettings {
@@ -39,6 +44,7 @@ const DEFAULTS: Settings = {
   waitIfNoOther: true,
   notify: { enabled: true, approval: true, question: true, done: true, problems: true, sound: true },
   codexPrivate: true,
+  leanMemory: true,
 };
 
 function load(): Settings {

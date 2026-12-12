@@ -23,6 +23,39 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.3.8
+
+**Fewer tokens, more skills.** Projects keep their notes in small files the AI
+reads only when needed, tests run only for what changed, and skills can now be
+combined, written by you, and include five new ones.
+
+### New
+- **Lean project memory** (on by default; Settings → General → Saving tokens):
+  the AIs keep project notes in small topic files in `.wren/memory/` (an index,
+  one file per part or phase, status, a monthly log and a test map) and open
+  only the ones a task needs. CLAUDE.md and AGENTS.md become short pointers.
+  New projects get the starter files with the first message.
+- **Targeted tests**: the AIs keep tests in small files per feature and run
+  only the tests for what they changed, using the test map. The full suite
+  runs only when you ask, for wide changes, or before a release.
+- **Split for existing projects**: a project with one big CLAUDE.md /
+  AGENTS.md, or very long test files, shows a "Save tokens" bar once. Split
+  backs up the memory files, then the AI moves everything into small files
+  (and, if ticked, splits the long test files without changing what they
+  check, and runs them to show they still pass). Not now / Never hide it.
+- **Ask me first** skill (`/ask`): before it starts, the AI asks you at least
+  5 questions as clickable forms, then builds what you answered. Works with
+  Claude Code, Codex and Antigravity.
+- **Plan first**, **Code review**, **Write tests** and **Explain code** skills.
+- **Your own skills**: Skills menu → New skill. Give it a name and
+  instructions; it shows in the menu and the `/` list. Edit or delete it any time.
+
+### Improved
+- **Combine skills**: turn on as many skills as you like in one pane (for
+  example Ask me first + Design + Code review). The chip shows the first one
+  and how many more.
+- The phone shows every skill that is on.
+
 ## 0.3.7
 
 **Illustrate: images for papers, posters and more.** A new skill makes

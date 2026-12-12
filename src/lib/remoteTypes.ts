@@ -15,7 +15,10 @@ export interface PhonePaneMeta {
   accountId: string;
   accountName: string;
   permission: Permission;
+  /** The first built-in skill that is on (the phone picks one). */
   mode: Mode | null;
+  /** Every skill that is on (any mix), by name. */
+  skillNames?: string[];
   model: string;
   effort: string;
   /** "Opus 5.5", "GPT-6.2-Sol"… ('' = the CLI's default). */

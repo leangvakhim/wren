@@ -13,6 +13,7 @@ mod images;
 mod limits;
 mod link;
 mod login;
+mod memory;
 mod models;
 mod project;
 mod providers;
@@ -32,7 +33,7 @@ use history::{ConversationMeta, History};
 use login::{LoginEvent, LoginManager};
 use models::ModelInfo;
 use link::Decision;
-use providers::{Mode, Permission, Provider};
+use providers::{Permission, Provider, Skills};
 use sessions::{Manager, PaneConfig};
 
 fn account_env(store: &AccountStore, cfg: &PaneConfig) -> Result<Vec<(String, String)>, String> {
@@ -102,10 +103,28 @@ fn set_github(state: State<'_, Manager>, store: State<'_, AccountStore>, gh: Sta
     state.set_github(&pane_id, config.github_account_id.filter(|s| !s.is_empty()), env)
 }
 
-/// Turn Study / Deep research on or off; the conversation continues.
+/// Turn skills (and the lean-memory rule) on or off; the conversation continues.
 #[tauri::command]
-fn set_mode(state: State<'_, Manager>, pane_id: String, mode: Option<Mode>) -> Result<(), String> {
-    state.set_mode(&pane_id, mode)
+fn set_skills(state: State<'_, Manager>, pane_id: String, skills: Skills) -> Result<(), String> {
+    state.set_skills(&pane_id, skills)
+}
+
+/// Lean project memory: what the project has (memory files, large test files).
+#[tauri::command]
+async fn memory_status(path: String) -> Result<memory::Status, String> {
+    tauri::async_runtime::spawn_blocking(move || memory::status(std::path::Path::new(&path))).await.map_err(|e| e.to_string())
+}
+
+/// Lean project memory: starter files for a project with no memory yet.
+#[tauri::command]
+async fn memory_start(path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || memory::start(std::path::Path::new(&path))).await.map_err(|e| e.to_string())?
+}
+
+/// Lean project memory: back up CLAUDE.md / AGENTS.md / GEMINI.md before the AI splits them.
+#[tauri::command]
+fn memory_backup(path: String, stamp: String) -> Result<Vec<String>, String> {
+    memory::backup(std::path::Path::new(&path), &stamp)
 }
 
 /// The user answered an approval card (Allow / Allow for this chat / Deny).
@@ -993,7 +1012,10 @@ pub fn run() {
             attach_file,
             attachment_preview,
             set_model,
-            set_mode,
+            set_skills,
+            memory_status,
+            memory_start,
+            memory_backup,
             set_github,
             set_ai_browser,
             set_folder,

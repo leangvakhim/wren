@@ -11,7 +11,8 @@
   import { imageNote } from './imageSizes';
   import SkillIcon from './SkillIcon.svelte';
   import PaneHeader from './PaneHeader.svelte';
-  import { SKILLS, matchSkills, slashQuery } from './skills';
+  import { SKILLS, isMode, liveSkills, matchSkills, skillById, skillsPayload, slashQuery } from './skills';
+  import { answersMessage, memoryChoice, memoryStarted, offerSplit, parseQuestionBlock, setMemoryChoice, splitMessage, stamp, type MemoryStatus } from './leanMemory';
   import QuestionCard from './QuestionCard.svelte';
   import BrowserPanel from './BrowserPanel.svelte';
   import { applyLimitEvent, dismissedWarnings, levelOf, planLimits, refreshLimits, resetText, usedNow } from './planLimits.svelte';
@@ -28,7 +29,7 @@
   import { paneChanged, pushToPhones, registerPane, remote, unregisterPane, type PaneRemote } from './remote.svelte';
   import type { PhonePaneMeta } from './remoteTypes';
   import { BIRD_WORDS, cardLabel, fmtDuration, groupTurns, stepLabel, type Item as ChatItem } from './chatView';
-  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type Mode, type Permission, type Attachment, type SentFile, type Conversation, type Msg, type PaneConfig, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
+  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type Mode, type Permission, type Question, type Attachment, type SentFile, type Conversation, type Msg, type PaneConfig, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
 
   let {
     paneId,
@@ -62,6 +63,23 @@
     /** Tells the window whether this pane works / is paused (for "Pause all"). */
     onwork?: (busy: boolean, paused: boolean) => void;
   } = $props();
+
+  // Older saves had one skill in `mode`.
+  untrack(() => {
+    if (config.mode !== undefined) {
+      if (!config.skills && config.mode) config.skills = [config.mode];
+      delete config.mode;
+    }
+    config.skills ??= [];
+  });
+  const hasSkill = (id: string) => liveSkills(config.skills).includes(id);
+  /** The first built-in skill that is on (the phone shows and sets one). */
+  const firstMode = (): Mode | null => (liveSkills(config.skills).find(isMode) as Mode | undefined) ?? null;
+  /** The pane's settings as the backend reads them (skills with their instructions). */
+  function cfgOut() {
+    const { mode: _old, ...c } = $state.snapshot(config);
+    return { ...c, skills: skillsPayload(c.skills, settings.leanMemory) };
+  }
 
   let messages = $state<Msg[]>([]);
   let busy = $state(false);
@@ -296,9 +314,9 @@
       first ??= full;
     }
     if (first || firstDesign || firstImage) persist();
-    if (firstImage && config.mode === 'illustrate') openVisual(firstImage);
-    else if (firstDesign && config.mode === 'design') openVisual(firstDesign);
-    else if (first && config.mode === 'visualize') openVisual(first);
+    if (firstImage && hasSkill('illustrate')) openVisual(firstImage);
+    else if (firstDesign && hasSkill('design')) openVisual(firstDesign);
+    else if (first && hasSkill('visualize')) openVisual(first);
   }
 
   /** Drag the divider between the chat and the browser. */
@@ -758,7 +776,7 @@
     try {
       if (config.accountId !== appliedAccount || config.provider !== ai) {
         // The menus changed since the CLI started: it starts again on the new account / AI.
-        await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+        await invoke('update_pane', { paneId, config: cfgOut() });
         markApplied();
         how = prev ? 'recap' : 'fresh';
       } else if (!prev) {
@@ -852,6 +870,17 @@
 
   async function answerQuestion(m: Msg, answers: Record<string, string[]> | null) {
     if (!m.approvalId) return;
+    if (m.approvalId.startsWith(FORM_ID)) {
+      // A form Wren made from the AI's text: the answers go as the next message.
+      m.answers = answers ?? undefined;
+      m.questionState = answers ? 'answered' : 'skipped';
+      persist();
+      if (answers) {
+        if (busy) queueOrSend(answersMessage(m.questions ?? [], answers));
+        else await submit(answersMessage(m.questions ?? [], answers), []);
+      }
+      return;
+    }
     try {
       await invoke('answer_question', { paneId, id: m.approvalId, answers });
       // Secret answers are never kept in the saved conversation.
@@ -1007,7 +1036,8 @@
   }
 
   // ---- the empty pane ----
-  const currentSkill = $derived(SKILLS.find((sk) => sk.id === config.mode));
+  /** The first skill that is on (the empty pane's title and starters). */
+  const currentSkill = $derived(skillById(liveSkills(config.skills)[0]));
   const PERM_LINE: Record<Permission, string> = {
     manual: 'Manual: it asks before it runs commands or changes files.',
     auto: 'Auto: safe actions run by themselves, risky ones are blocked.',
@@ -1021,8 +1051,25 @@
     design: ['A pricing page with monthly and yearly plans', 'A settings window with tabs, in light and dark', 'A dashboard for daily sales'],
     visualize: ['Show how a hash map stores and finds keys', 'Animate how binary search narrows the range', 'Show how HTTPS sets up a secure connection'],
     illustrate: ['A graphical abstract for the paper I attached', 'A workflow diagram of the method in the methods/ folder', 'A clean app icon of a wren on a branch'],
+    ask: ['Add a login page to this app', 'Build a small CLI that renames my photos by date', 'Make the settings page faster'],
+    plan: ['Add dark mode to the whole app', 'Move the data layer to a database', 'Split the biggest file into modules'],
+    review: ['Review my uncommitted changes', 'Review the last commit for bugs and security', 'Review src/ for error handling'],
+    tests: ['Write tests for the most important function', 'Add tests for the code I changed today', 'Cover the edge cases of the parser'],
+    explain: ['Explain how this project is organised', 'Walk me through what happens when the app starts', 'Explain the most complex function, step by step'],
   };
-  const starters = $derived(STARTERS[config.mode ?? ''] ?? STARTERS['']);
+  const starters = $derived(STARTERS[currentSkill?.id ?? ''] ?? STARTERS['']);
+  const SKILL_VERB: Record<string, string> = {
+    study: 'teach you',
+    research: 'research',
+    design: 'design',
+    illustrate: 'illustrate',
+    visualize: 'explain visually',
+    ask: 'build',
+    plan: 'plan',
+    review: 'review',
+    tests: 'test',
+    explain: 'explain',
+  };
   function useStarter(t: string) {
     input = t;
     tick().then(() => {
@@ -1079,7 +1126,7 @@
       permission: config.permission,
       model: config.model ?? '',
       effort: config.effort ?? '',
-      mode: config.mode ?? null,
+      skills: liveSkills(config.skills),
       sessionId,
       createdAt: convCreated,
       updatedAt: Date.now(),
@@ -1202,7 +1249,7 @@
     if (sameAI && privateCodex()) {
       // Nothing saved by Codex to carry: the new account's thread gets Wren's copy with the next message.
       try {
-        await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+        await invoke('update_pane', { paneId, config: cfgOut() });
         markApplied();
       } catch (e) {
         push({ role: 'error', text: String(e) });
@@ -1219,7 +1266,7 @@
       try {
         const carried = await invoke<boolean>('carry_session', { fromAccount, toAccount: config.accountId, sessionId });
         if (carried) {
-          await invoke('resume_conversation', { paneId, config: $state.snapshot(config), sessionId });
+          await invoke('resume_conversation', { paneId, config: cfgOut(), sessionId });
           markApplied();
           recapFrom = null;
           push({ role: 'divider', text: `Continued with ${targetLabel()}` });
@@ -1232,7 +1279,7 @@
       }
     }
     try {
-      await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+      await invoke('update_pane', { paneId, config: cfgOut() });
       markApplied();
     } catch (e) {
       push({ role: 'error', text: String(e) });
@@ -1368,15 +1415,23 @@
         if (m) m.text += ev.text;
         break;
       }
-      case 'text_end':
+      case 'text_end': {
+        let m: Msg | undefined;
         if (streamingId !== null) {
-          const m = byId(streamingId);
+          m = byId(streamingId);
           if (m && ev.full != null) m.text = ev.full;
           streamingId = null;
         } else if (ev.full) {
-          push({ role: 'assistant', text: ev.full });
+          m = byId(push({ role: 'assistant', text: ev.full }));
+        }
+        // "Ask me first" with Codex / Antigravity: the questions become a form at the end of the turn.
+        const form = m && parseQuestionBlock(m.text);
+        if (m && form) {
+          m.text = form.text;
+          formAtEnd = form.questions;
         }
         break;
+      }
       case 'tool_use':
         thinking = false;
         streamingId = null;
@@ -1400,6 +1455,7 @@
         checkRefusal(ev.error);
         expireApprovals();
         endTurn();
+        showFormAtEnd(!!ev.error);
         revertAfterRetry();
         applyPermissionAfterTurn();
         usageLog.push({
@@ -1427,7 +1483,7 @@
         if (ev.error) {
           push({ role: 'error', text: ev.error });
           if (isLimitMessage(ev.error)) pendingLimit = ev.error;
-        } else if (config.mode === 'research') {
+        } else if (hasSkill('research')) {
           saveResearchReport();
         }
         if (!ev.error) showNewVisuals();
@@ -1509,16 +1565,108 @@
     persist();
   }
 
-  /** Study / Deep research turned on or off: the conversation continues. */
-  async function changeMode() {
+  // ---- lean project memory: the "Save tokens" bar (src-tauri memory.rs) ----
+  let memStatus = $state<MemoryStatus | null>(null);
+  let memStatusFor = $state('');
+  /** Also split the large test files. */
+  let memTests = $state(true);
+  /** "Not now" for this folder (until Wren restarts). */
+  let memLater = $state('');
+  const memOffer = $derived(
+    settings.leanMemory && memStatus && memStatusFor === config.cwd && memLater !== config.cwd && !memoryChoice(config.cwd) && offerSplit(memStatus) ? memStatus : null,
+  );
+  $effect(() => {
+    const cwd = config.cwd;
+    if (!opened || !settings.leanMemory || !cwd) return;
+    untrack(() => checkMemory(cwd));
+  });
+  async function checkMemory(cwd: string) {
+    if (memoryChoice(cwd)) return;
     try {
-      if (opened) await invoke('set_mode', { paneId, mode: config.mode ?? null });
-      push({
-        role: 'info',
-        text: config.mode
-          ? `${MODES[config.mode].label} is on.${config.mode === 'research' ? ' The final report is also saved in the project folder under research/.' : ''}${config.mode === 'visualize' ? ' Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.' : ''}${config.mode === 'design' ? ' Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).' : ''}${config.mode === 'illustrate' ? ' Describe the image, attach the paper or files, or name a folder. Pick a size with the size button. It is saved under images/, opens in the browser panel, every version is kept, and Wren exports PNG, TIFF, PDF and SVG to images/export/.' : ''}`
-          : 'Back to normal mode.',
-      });
+      const st = await invoke<MemoryStatus>('memory_status', { path: cwd });
+      if (config.cwd === cwd) {
+        memStatus = st;
+        memStatusFor = cwd;
+      }
+    } catch {}
+  }
+  /** Wren backs up the memory files, then the AI does the split as a normal task. */
+  async function splitMemory() {
+    const st = memOffer;
+    if (!st || busy) return;
+    const cwd = config.cwd;
+    let backups: string[] = [];
+    if (!st.lean && st.files.length) {
+      try {
+        backups = await invoke<string[]>('memory_backup', { path: cwd, stamp: stamp() });
+      } catch (e) {
+        push({ role: 'error', text: `Couldn't back up the memory files, so nothing was changed: ${e}` });
+        return;
+      }
+    }
+    const msg = splitMessage(st, memTests, backups);
+    setMemoryChoice(cwd, 'done');
+    memStatus = null;
+    await sendText(msg.cli, msg.shown, [], msg.cli, { task: true });
+  }
+  // The Settings switch reaches a pane's AI when it's idle (the conversation continues).
+  let leanApplied: boolean | null = null;
+  $effect(() => {
+    const on = settings.leanMemory;
+    const idle = opened && !busy;
+    untrack(() => {
+      if (leanApplied === null) leanApplied = on;
+      else if (idle && leanApplied !== on) {
+        leanApplied = on;
+        invoke('set_skills', { paneId, skills: skillsPayload(config.skills, on) }).catch(() => {});
+      }
+    });
+  });
+
+  // ---- "Ask me first" forms written by Codex / Antigravity ----
+  const FORM_ID = 'wren-form-';
+  let formAtEnd: Question[] | null = null;
+  function showFormAtEnd(failed: boolean) {
+    const qs = formAtEnd;
+    formAtEnd = null;
+    if (!qs || failed) return;
+    push({ role: 'question', approvalId: `${FORM_ID}${Date.now()}`, text: '', tool: providerLabel, questions: qs, questionState: 'waiting' });
+    scrollToEnd(true);
+    tell('question', qs.length > 1 ? `asked you ${qs.length} questions` : 'asked you a question', qs[0]?.question ?? 'Open Wren to answer.');
+  }
+  function queueOrSend(text: string) {
+    queued = queued ? { text: queued.text ? `${queued.text}\n\n${text}` : text, files: queued.files } : { text, files: [] };
+  }
+
+  /** What a skill adds when it's turned on (the note in the chat). */
+  const SKILL_NOTES: Partial<Record<Mode, string>> = {
+    research: 'The final report is also saved in the project folder under research/.',
+    visualize: 'Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.',
+    design: 'Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).',
+    illustrate: 'Describe the image, attach the paper or files, or name a folder. Pick a size with the size button. It is saved under images/, opens in the browser panel, every version is kept, and Wren exports PNG, TIFF, PDF and SVG to images/export/.',
+    ask: 'Before it starts, the AI asks you at least 5 questions as clickable forms.',
+    plan: 'The AI writes a plan to .wren/memory/ and waits for your OK before changing code.',
+  };
+
+  /** Skills turned on or off (or a custom skill edited): the conversation continues. */
+  async function changeSkills(before: string[] = []) {
+    config.skills = liveSkills(config.skills);
+    try {
+      if (opened) await invoke('set_skills', { paneId, skills: skillsPayload(config.skills, settings.leanMemory) });
+      const now = config.skills;
+      const added = now.filter((id) => !before.includes(id));
+      const removed = before.filter((id) => !now.includes(id) && skillById(id));
+      if (!added.length && !removed.length) return;
+      const name = (id: string) => skillById(id)?.name ?? (isMode(id) ? MODES[id].label : 'A skill');
+      const parts: string[] = [];
+      if (added.length) {
+        parts.push(`${added.map(name).join(' + ')} ${added.length > 1 ? 'are' : 'is'} on.`);
+        for (const id of added) if (isMode(id) && SKILL_NOTES[id]) parts.push(SKILL_NOTES[id]!);
+      }
+      if (removed.length) parts.push(`${removed.map(name).join(' + ')} ${removed.length > 1 ? 'are' : 'is'} off.`);
+      if (!now.length) parts.push('Back to normal mode.');
+      else if (now.length > 1) parts.push(`Skills on: ${now.map(name).join(', ')}.`);
+      push({ role: 'info', text: parts.join(' ') });
       persist();
       scrollToEnd(true);
     } catch (e) {
@@ -1564,7 +1712,7 @@
   async function applyConfig(note: string) {
     if (!opened) return;
     try {
-      await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+      await invoke('update_pane', { paneId, config: cfgOut() });
       markApplied();
       resetView();
       push({ role: 'info', text: `${note}. New conversation.` });
@@ -1682,8 +1830,8 @@
       config.permission = normalizePermission(conv.permission);
       config.model = conv.model ?? '';
       config.effort = conv.effort ?? '';
-      config.mode = conv.mode ?? null;
-      await invoke('resume_conversation', { paneId, config: $state.snapshot(config), sessionId: conv.sessionId });
+      config.skills = liveSkills(conv.skills ?? (conv.mode ? [conv.mode] : []));
+      await invoke('resume_conversation', { paneId, config: cfgOut(), sessionId: conv.sessionId });
       markApplied();
       folderMoved = null;
       busy = false;
@@ -1733,7 +1881,7 @@
   /** Another GitHub account (or None): the CLI restarts with it, the conversation continues. */
   async function changeGithub() {
     try {
-      if (opened) await invoke('set_github', { paneId, config: $state.snapshot(config) });
+      if (opened) await invoke('set_github', { paneId, config: cfgOut() });
     } catch (e) {
       push({ role: 'error', text: String(e) });
     }
@@ -1781,7 +1929,7 @@
     // The pane got an account since its CLI started (e.g. the first one was just added).
     if (opened && config.accountId !== appliedAccount) {
       try {
-        await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+        await invoke('update_pane', { paneId, config: cfgOut() });
         // The CLI starts fresh: the conversation so far goes along as a recap
         // (a private Codex thread gets it with the message anyway).
         const keeps = privateCodex() && appliedProvider === 'codex';
@@ -1804,10 +1952,10 @@
    * Send `cliText` to the CLI; show `shownText` in the chat. `request` = what the user asked (re-sent by Continue / Allow & retry).
    * `opts.edited`: an edited message; `opts.note`: a notice shown under it; `opts.history`: send Wren's copy of the chat (Codex after an edit).
    */
-  async function sendText(cliText: string, shownText: string, files: SentFile[] = [], request = cliText, opts: { edited?: boolean; note?: string; history?: boolean } = {}) {
+  async function sendText(cliText: string, shownText: string, files: SentFile[] = [], request = cliText, opts: { edited?: boolean; note?: string; history?: boolean; task?: boolean } = {}) {
     if (!convId) startConversation(shownText || files[0]?.name || 'Attachment');
-    // A recap (cliText differs from what's shown) already carries the chat.
-    const history = (privateCodex() || opts.history) && cliText === shownText ? codexHistory(request) : undefined;
+    // A recap (cliText differs from what's shown) already carries the chat; a task from Wren (`opts.task`) doesn't.
+    const history = (privateCodex() || opts.history) && (cliText === shownText || opts.task) ? codexHistory(request) : undefined;
     if (!isRecapBubble(shownText)) {
       lastUserText = request;
       lastUserFiles = files;
@@ -1839,7 +1987,14 @@
     designNote = null;
     if (restored) cliText = `(Note from Wren: ${restored})\n\n${cliText}`;
     // Illustrate: the size and picture rule go with every message.
-    if (config.mode === 'illustrate') cliText = `${imageNote(config)}\n\n${cliText}`;
+    if (hasSkill('illustrate')) cliText = `${imageNote(config)}\n\n${cliText}`;
+    // A form the user didn't answer (they wrote instead) stops waiting.
+    for (const m of messages) if (m.role === 'question' && m.questionState === 'waiting' && m.approvalId?.startsWith(FORM_ID)) m.questionState = 'expired';
+    // Lean memory: a project with no memory yet gets the starter files first.
+    if (settings.leanMemory && config.cwd && !memoryStarted.has(config.cwd)) {
+      memoryStarted.add(config.cwd);
+      await invoke('memory_start', { path: config.cwd }).catch(() => {});
+    }
     try {
       await invoke('send_message', {
         paneId,
@@ -1867,12 +2022,13 @@
     return q === null ? [] : matchSkills(q);
   });
 
-  /** A skill from the "/" list or the empty pane's links (the Skills menu sets config.mode itself). */
-  function useSkill(id: Mode) {
+  /** A skill from the "/" list or the empty pane's links turns on (next to any already on). */
+  function useSkill(id: string) {
     if (slashQuery(input) !== null) input = '';
-    if (config.mode !== id) {
-      config.mode = id;
-      changeMode();
+    const before = liveSkills(config.skills);
+    if (!before.includes(id)) {
+      config.skills = [...before, id];
+      changeSkills(before);
     }
     inputEl?.focus();
   }
@@ -1944,7 +2100,8 @@
       accountId: config.accountId,
       accountName: account?.name ?? '',
       permission: config.permission,
-      mode: config.mode ?? null,
+      mode: firstMode(),
+      skillNames: liveSkills(config.skills).map((id) => skillById(id)?.name ?? id),
       model: config.model ?? '',
       effort: config.effort ?? '',
       modelLabel,
@@ -2027,7 +2184,8 @@
     newChat: () => newConversation(),
     async config(patch) {
       const changesAI = (patch.provider !== undefined && patch.provider !== config.provider) || (patch.accountId !== undefined && patch.accountId !== config.accountId);
-      if ((changesAI || (patch.mode !== undefined && patch.mode !== (config.mode ?? null)) || (patch.cwd !== undefined && patch.cwd !== config.cwd)) && busy) {
+      const changesSkill = patch.mode !== undefined && patch.mode !== firstMode();
+      if ((changesAI || changesSkill || (patch.cwd !== undefined && patch.cwd !== config.cwd)) && busy) {
         throw new Error('Wait until the pane finishes (or press Stop) to change this.');
       }
       if (changesAI) {
@@ -2050,9 +2208,11 @@
         if (patch.effort !== undefined) config.effort = patch.effort;
         await changeModel();
       }
-      if (patch.mode !== undefined && patch.mode !== (config.mode ?? null)) {
-        config.mode = patch.mode;
-        await changeMode();
+      if (changesSkill) {
+        // The phone picks one built-in skill; the pane's own skills stay on.
+        const before = liveSkills(config.skills);
+        config.skills = [...(patch.mode ? [patch.mode] : []), ...before.filter((id) => !isMode(id))];
+        await changeSkills(before);
       }
       if (patch.cwd !== undefined && patch.cwd.trim() && patch.cwd !== config.cwd) await setFolder(patch.cwd.trim());
     },
@@ -2075,10 +2235,10 @@
       config.permission = normalizePermission(cfg.permission);
       config.model = cfg.model ?? '';
       config.effort = cfg.effort ?? '';
-      config.mode = cfg.mode ?? null;
+      config.skills = cfg.mode ? [cfg.mode] : [];
       if (cfg.cwd?.trim()) config.cwd = cfg.cwd.trim();
       if (!opened) throw new Error('The pane could not start.');
-      await invoke('update_pane', { paneId, config: $state.snapshot(config) });
+      await invoke('update_pane', { paneId, config: cfgOut() });
       markApplied();
       resetView();
       push({ role: 'info', text: 'New task from your phone.' });
@@ -2105,7 +2265,7 @@
     const channel = new Channel<UiEvent>();
     channel.onmessage = handle;
     try {
-      await invoke('open_pane', { paneId, config: $state.snapshot(config), onEvent: channel });
+      await invoke('open_pane', { paneId, config: cfgOut(), onEvent: channel });
       markApplied();
       opened = true;
       markOpened();
@@ -2238,7 +2398,7 @@
           <button class="ghost" onclick={pickFolder}>Choose folder…</button>
         {:else}
           <h2>
-            {#if currentSkill}What should {providerLabel} <em>{currentSkill.id === 'study' ? 'teach you' : currentSkill.id === 'research' ? 'research' : currentSkill.id === 'design' ? 'design' : currentSkill.id === 'illustrate' ? 'illustrate' : 'explain visually'}</em>?
+            {#if currentSkill}What should {providerLabel} <em>{SKILL_VERB[currentSkill.id] ?? `do (${currentSkill.name})`}</em>?
             {:else}What should {providerLabel} do in <em>{folderName}</em>?{/if}
           </h2>
           <p>{currentSkill ? currentSkill.desc + '.' : PERM_LINE[config.permission]}</p>
@@ -2253,7 +2413,7 @@
           {#if !currentSkill}
             <p class="tryskills">
               Skills:
-              {#each SKILLS as sk (sk.id)}<button class="linkish" disabled={busy || missing} onclick={() => useSkill(sk.id)}>{sk.name}</button>{/each}
+              {#each SKILLS.filter((sk) => ['ask', 'plan', 'review', 'design', 'research'].includes(sk.id)) as sk (sk.id)}<button class="linkish" disabled={busy || missing} onclick={() => useSkill(sk.id)}>{sk.name}</button>{/each}
               <span>or type <span class="kbd">/</span></span>
             </p>
           {/if}
@@ -2517,9 +2677,29 @@
           <button class="pm-item" class:hl={i === slashIdx} role="option" aria-selected={i === slashIdx} onmousedown={(e) => e.preventDefault()} onclick={() => useSkill(sk.id)}>
             <span class="pm-tile accent"><SkillIcon mode={sk.id} /></span>
             <span class="pm-t"><span>{sk.name}</span><small>{sk.desc}</small></span>
-            <span class="pm-kbd">/{sk.id}</span>
+            <span class="pm-kbd">/{sk.cmd}</span>
           </button>
         {/each}
+      </div>
+    {/if}
+    {#if memOffer}
+      <div class="membar" role="region" aria-label="Save tokens in this project">
+        <svg class="mi" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" /><path d="M17 14v6M14 17h6" /></svg>
+        <div class="mt">
+          <b>Save tokens in this project</b>
+          <span>
+            {#if !memOffer.lean && memOffer.files.length}Split {memOffer.files.map((f) => `${f.path} (${f.lines} lines)`).join(', ')} into small files in .wren/memory/, so the AI reads only what a task needs.{:else}Split the large test files so the AI runs only the tests a task touches.{/if}
+            Wren keeps a backup; the AI does it in this chat.
+          </span>
+          {#if memOffer.bigTests.length && !memOffer.lean && memOffer.files.length}
+            <label class="mtick"><input type="checkbox" bind:checked={memTests} /> Also split {memOffer.bigTests.length} large test file{memOffer.bigTests.length === 1 ? '' : 's'} <small title={memOffer.bigTests.map((f) => `${f.path} (${f.lines} lines)`).join('\n')}>({memOffer.bigTests.slice(0, 2).map((f) => f.path.split('/').pop()).join(', ')}{memOffer.bigTests.length > 2 ? ', …' : ''})</small></label>
+          {/if}
+        </div>
+        <div class="mb">
+          <button class="primary" disabled={busy || missing || !accountOk} onclick={splitMemory}>Split</button>
+          <button class="ghost" onclick={() => (memLater = config.cwd)}>Not now</button>
+          <button class="ghost" title="Don't ask again for this folder" onclick={() => { setMemoryChoice(config.cwd, 'never'); memStatus = null; }}>Never</button>
+        </div>
       </div>
     {/if}
     {#if queued}
@@ -2567,15 +2747,15 @@
         oninput={() => { slashOff = false; slashIdx = 0; }}
         aria-controls={slashList.length ? `${paneId}-slash` : undefined}
         onpaste={onPaste}
-        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : config.mode === 'research' ? `Research question for ${providerLabel}` : config.mode === 'study' ? `What do you want to learn? (${providerLabel})` : config.mode === 'design' ? `What should ${providerLabel} design?` : config.mode === 'illustrate' ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
+        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : hasSkill('research') ? `Research question for ${providerLabel}` : hasSkill('study') ? `What do you want to learn? (${providerLabel})` : hasSkill('design') ? `What should ${providerLabel} design?` : hasSkill('illustrate') ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">
         <button class="ib" onclick={pickFiles} disabled={missing} aria-label="Attach files" title="Attach files: images, PDFs, spreadsheets, zips, code… up to 100 MB each. You can also paste or drop them here.">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.4 11.1-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg>
         </button>
-        <SkillsMenu bind:mode={config.mode} provider={config.provider} disabled={busy || missing} onchange={changeMode} />
-        {#if config.mode === 'illustrate'}<ImageSizeMenu bind:config provider={config.provider} disabled={missing} />{/if}
+        <SkillsMenu bind:skills={config.skills} provider={config.provider} disabled={busy || missing} onchange={changeSkills} />
+        {#if hasSkill('illustrate')}<ImageSizeMenu bind:config provider={config.provider} disabled={missing} />{/if}
         <button class="chip fold" onclick={pickFolder} disabled={busy} title={config.cwd ? `Project folder: ${config.cwd}` : 'Choose a project folder'}>
           <FolderIcon cwd={config.cwd} />
           <span class="fold-n">{folderName || 'Choose folder'}</span>
@@ -2837,6 +3017,19 @@
   .empty h2 { margin: 12px 0 6px; font-size: 20px; line-height: 1.25; letter-spacing: -0.01em; font-weight: 650; color: var(--text); }
   .empty h2 em { font-style: normal; color: var(--accent); }
   .empty p { margin: 0 0 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .membar {
+    display: flex; align-items: flex-start; gap: 10px; margin: 0 0 8px; padding: 10px 12px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border)); background: var(--accent-soft); font-size: 12.5px;
+  }
+  .membar .mi { flex: none; color: var(--accent); margin-top: 1px; }
+  .membar .mt { flex: 1; min-width: 0; display: grid; gap: 3px; }
+  .membar .mt b { font-weight: 600; font-size: 13px; }
+  .membar .mt span { color: var(--muted); line-height: 1.45; }
+  .membar .mtick { display: flex; align-items: center; gap: 6px; margin-top: 3px; cursor: pointer; }
+  .membar .mtick small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .membar .mb { display: flex; gap: 6px; flex: none; align-items: center; }
+  :global(.pane[data-w='s']) .membar, :global(.pane[data-w='xs']) .membar { flex-wrap: wrap; }
+  :global(.pane[data-w='s']) .membar .mb, :global(.pane[data-w='xs']) .membar .mb { width: 100%; justify-content: flex-end; }
   .starters { width: 100%; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; text-align: left; }
   .starter { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
   .starter + .starter { border-top: 1px solid var(--border); }

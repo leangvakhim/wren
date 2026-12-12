@@ -113,7 +113,8 @@ pub fn codex_policy(perm: Permission) -> (&'static str, &'static str, Option<&'s
     }
 }
 
-/// A special way of working, chosen with the "+" menu in the message box.
+/// A Wren skill, chosen in the Skills menu of the message box (any mix
+/// can be on at once).
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -130,6 +131,16 @@ pub enum Mode {
     /// icons) in images/; Wren keeps every version and exports PNG, TIFF,
     /// PDF and SVG.
     Illustrate,
+    /// Ask me first: at least 5 questions (clickable forms) before any work.
+    Ask,
+    /// Plan first: a written plan, then wait for the user's OK.
+    Plan,
+    /// Review the current changes (or what the user points at); no edits.
+    Review,
+    /// Add small, focused tests and run only those.
+    Tests,
+    /// Explain code in plain words; no edits.
+    Explain,
 }
 
 pub const STUDY_PROMPT: &str = "Study mode is on. Act as a patient tutor, not just a problem solver:\n\
@@ -210,21 +221,145 @@ Many publishers restrict AI-made images: Elsevier and Cell Press don't allow gen
 IN THE CHAT\n\
 A short note: what the image shows, its size and dpi, the key design decisions, the file path, and one to three ideas for the next iteration. Do not paste the SVG into the chat.";
 
+pub const ASK_PROMPT: &str = "Ask me first is on. Before you start a new task, make sure you build what the user actually needs:\n\
+- First look at what you need to ask good questions (the request, the related files, the project memory), but change nothing yet.\n\
+- Then ask AT LEAST 5 questions whose answers change the result: scope, behaviour, where it shows, look, limits, data, edge cases, release. No filler, and nothing you can find out from the code yourself. Give each question 2-4 concrete options with a one-line description each, and put the one you recommend first with \"(Recommended)\" after its label.\n\
+- Wait for the answers. If an answer raises a real new question, ask a short follow-up. Then do the work exactly as answered, and say in one or two lines how the answers shaped it.\n\
+- Small follow-ups in the same task (a fix, a tweak, a yes/no) need no new round of questions.";
+
+/// How Claude Code asks (its own form tool).
+pub const ASK_CLAUDE: &str = "Ask with your AskUserQuestion tool so the user gets clickable forms; it takes at most 4 questions per call, so use two or more calls (for example 3 + 2). Never ask these questions in plain text.";
+
+/// How Codex and Antigravity ask: Wren turns this block into a clickable form.
+pub const ASK_TEXT: &str = "Wren shows your questions as a clickable form when you write them as ONE fenced code block with the language `wren-questions`, holding a JSON array, at the very end of your message:\n\
+```wren-questions\n\
+[{\"header\": \"Scope\", \"question\": \"Which pages should change?\", \"multi\": false, \"options\": [{\"label\": \"Only the login page (Recommended)\", \"description\": \"Smallest change\"}, {\"label\": \"All sign-in pages\", \"description\": \"Login, sign-up and reset\"}]}]\n\
+```\n\
+`header` is one or two words; `multi: true` lets the user pick several options; the user can always type their own answer instead. Put all the questions in that one block, then end your turn and wait: the answers come back in the next message as `\"question\"=\"answer\"` lines.";
+
+pub const PLAN_PROMPT: &str = "Plan first is on. Before changing any code for a new task:\n\
+- Read what you need (the request, the related code, the project memory) without changing anything.\n\
+- Write the plan to `.wren/memory/plan-<short-task-name>.md`: the goal, what you found, the steps in order (each small enough to check), the files each step touches, the tests you will run for each step (only the related ones), risks and open questions.\n\
+- Show a short summary of the plan in the chat and STOP. Wait for the user's OK or changes. Writing the plan file is the only change allowed before that.\n\
+- After the OK, work step by step, tick the steps off in the plan file as you go, and say what changed from the plan.";
+
+pub const REVIEW_PROMPT: &str = "Code review is on. Review the code the user points at; if they don't say, review the current uncommitted changes (`git diff` and `git diff --staged`; if there are none, the last commit).\n\
+- Read the changed code and enough around it to judge it. Look for real problems first: bugs and wrong logic, edge cases, error handling, security (injection, secrets, unsafe input, permissions), data loss, races, performance traps, missing or weak tests. Then simpler or clearer ways to write it, and code that repeats something that already exists.\n\
+- Report findings by severity (Critical, High, Medium, Low, Nit). For each: `file:line`, what is wrong, a concrete case where it fails, and the fix. Say how sure you are when you aren't certain. No padding: no praise, no style points a formatter would fix.\n\
+- Change no files unless the user asks for fixes. Then fix only what they chose and run only the tests that cover it.";
+
+pub const TESTS_PROMPT: &str = "Write tests is on. Add focused tests for the code the user points at (or the current changes if they don't say):\n\
+- First see how the project already tests (framework, folders, naming, helpers) and follow it. Never add a new test framework unless the user agrees.\n\
+- Keep tests small: one test file per feature or module, named after it; each test checks one behaviour and has a clear name. Cover the normal case and the edge and error cases that matter; don't just repeat the implementation.\n\
+- Run ONLY the new and changed tests (the narrowest command: one file or one test name), not the whole suite. If a test fails because the code is wrong, say so and show the failing case instead of bending the test.\n\
+- Add each feature -> test files -> command to the test map `.wren/memory/tests.md` (create it if it's missing), so later tasks can run just these tests.";
+
+pub const EXPLAIN_PROMPT: &str = "Explain code is on. The user wants to understand code, not change it: edit no files.\n\
+- Find the code the question is about and read only what you need.\n\
+- Start with a two or three sentence summary in plain words. Then walk through how it works in the order it runs, naming files and functions as `path:line`, with a small map of how the parts connect (a short list or a Mermaid diagram).\n\
+- Say why it is built this way when that isn't obvious, point out pitfalls, and explain any jargon the first time you use it. Pitch it at the user's level and end with one or two things they might want to look at next.";
+
+/// Wren's standing rule for every turn when "Lean project memory" is on
+/// (Settings, on by default): small topic files and targeted tests.
+pub const LEAN_MEMORY_PROMPT: &str = "Wren lean memory is on (it saves tokens):\n\
+- This project's memory is in `.wren/memory/`. Start from `.wren/memory/index.md` (CLAUDE.md and AGENTS.md point to it) and open ONLY the topic files that relate to the task. Never read every memory file, and don't re-read one you already read in this conversation.\n\
+- Keep it small: one topic file per part or phase of the project, each under about 60 lines (split a longer one and list the new file in the index); `status.md` = what is done, what is next, what is unverified; `log-YYYY-MM.md` = one line per session; `tests.md` = the test map (feature -> test files -> the command that runs only those).\n\
+- When you finish a task that changed something worth remembering, update the matching topic file, `status.md` and the log in a few lines. Keep CLAUDE.md and AGENTS.md as short pointers to the index; rules the user wants always followed stay in them.\n\
+- Tests: keep tests in small files per feature. Run only the tests for what you changed (look them up in `tests.md` and add new ones there). Run the whole suite only when the user asks, when the change touches most of the project, or before a release. A quick compile or type check of the changed part is fine.\n\
+- If `.wren/memory/` doesn't exist and the project keeps its memory in one large CLAUDE.md / AGENTS.md, read that as usual and don't reorganise it unless the user asks.";
+
 impl Mode {
-    pub fn prompt(self) -> &'static str {
+    /// The skill's instructions for this AI.
+    pub fn prompt(self, provider: Provider) -> String {
         match self {
-            Mode::Study => STUDY_PROMPT,
-            Mode::Research => RESEARCH_PROMPT,
-            Mode::Visualize => VISUALIZE_PROMPT,
-            Mode::Design => DESIGN_PROMPT,
-            Mode::Illustrate => ILLUSTRATE_PROMPT,
+            Mode::Study => STUDY_PROMPT.into(),
+            Mode::Research => RESEARCH_PROMPT.into(),
+            Mode::Visualize => VISUALIZE_PROMPT.into(),
+            Mode::Design => DESIGN_PROMPT.into(),
+            Mode::Illustrate => ILLUSTRATE_PROMPT.into(),
+            Mode::Ask => format!("{ASK_PROMPT}\n{}", if provider == Provider::Claude { ASK_CLAUDE } else { ASK_TEXT }),
+            Mode::Plan => PLAN_PROMPT.into(),
+            Mode::Review => REVIEW_PROMPT.into(),
+            Mode::Tests => TESTS_PROMPT.into(),
+            Mode::Explain => EXPLAIN_PROMPT.into(),
+        }
+    }
+}
+
+/// A skill the user wrote in Wren (Skills menu -> New skill).
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq, Default)]
+pub struct CustomSkill {
+    pub name: String,
+    pub prompt: String,
+}
+
+/// What a pane adds to the AI's own behaviour: the skills that are on (any
+/// mix) and Wren's lean-memory rule.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Skills {
+    #[serde(default)]
+    pub modes: Vec<Mode>,
+    #[serde(default)]
+    pub custom: Vec<CustomSkill>,
+    /// Settings -> "Lean project memory".
+    #[serde(default)]
+    pub lean_memory: bool,
+}
+
+/// Longest custom skill Wren passes on (characters).
+const CUSTOM_MAX: usize = 8000;
+
+impl Skills {
+    #[cfg(test)]
+    pub fn of(modes: &[Mode]) -> Skills {
+        Skills { modes: modes.to_vec(), ..Default::default() }
+    }
+
+    pub fn has(&self, m: Mode) -> bool {
+        self.modes.contains(&m)
+    }
+
+    /// The skills' instructions as one text (None = no skill on). One skill
+    /// alone is sent exactly as written.
+    pub fn skill_text(&self, provider: Provider) -> Option<String> {
+        let mut parts: Vec<String> = self.modes.iter().map(|m| m.prompt(provider)).collect();
+        for c in self.custom.iter().filter(|c| !c.prompt.trim().is_empty()) {
+            let prompt: String = c.prompt.trim().chars().take(CUSTOM_MAX).collect();
+            parts.push(format!("The user's own skill \"{}\" is on:\n{prompt}", c.name.trim()));
+        }
+        match parts.len() {
+            0 => None,
+            1 => parts.pop(),
+            _ => Some(format!(
+                "Several Wren skills are on at once. Follow all of them together; if two really conflict, ask the user which one wins.\n\n{}",
+                parts.join("\n\n")
+            )),
         }
     }
 
-    /// For CLIs without a system-prompt flag (Antigravity): the instructions
-    /// go in front of each message.
-    pub fn wrap_message(self, text: &str) -> String {
-        format!("<wren_mode>\n{}\n</wren_mode>\n\n{text}", self.prompt())
+    /// Everything for the system prompt (Claude) / developer instructions (Codex).
+    pub fn instructions(&self, provider: Provider) -> Option<String> {
+        let lean = self.lean_memory.then(|| LEAN_MEMORY_PROMPT.to_string());
+        match (lean, self.skill_text(provider)) {
+            (Some(l), Some(s)) => Some(format!("{l}\n\n{s}")),
+            (l, s) => l.or(s),
+        }
+    }
+
+    /// Antigravity has no system-prompt flag: the skills go in front of each
+    /// message, the lean-memory rule only in front of the first one a
+    /// process gets (it stays in the conversation).
+    pub fn wrap_message(&self, text: &str, first: bool) -> String {
+        let mut out = String::new();
+        if first && self.lean_memory {
+            out.push_str(&format!("<wren_memory>\n{LEAN_MEMORY_PROMPT}\n</wren_memory>\n\n"));
+        }
+        if let Some(s) = self.skill_text(Provider::Antigravity) {
+            out.push_str(&format!("<wren_mode>\n{s}\n</wren_mode>\n\n"));
+        }
+        out.push_str(text);
+        out
     }
 }
 
@@ -256,13 +391,14 @@ impl Provider {
         resume: Option<&str>,
         model: Option<&str>,
         effort: Option<&str>,
-        mode: Option<Mode>,
+        skills: &Skills,
     ) -> Vec<String> {
         let model = model.filter(|m| !m.is_empty());
         // Deep research thinks harder by default (the user's choice wins).
         let effort = effort
             .filter(|e| !e.is_empty())
-            .or((mode == Some(Mode::Research) && self != Provider::Antigravity).then_some("high"));
+            .or((skills.has(Mode::Research) && self != Provider::Antigravity).then_some("high"));
+        let instructions = skills.instructions(self);
         let mut a: Vec<String> = Vec::new();
         let mut push = |s: &str| a.push(s.to_string());
         match self {
@@ -319,31 +455,20 @@ impl Provider {
                     push("--effort");
                     push(e);
                 }
-                match mode {
-                    Some(Mode::Study) => {
-                        // Claude Code's own built-in "Learning" output style.
-                        push("--settings");
-                        push(r#"{"outputStyle":"Learning"}"#);
-                        push("--append-system-prompt");
-                        push(STUDY_PROMPT);
-                    }
-                    Some(Mode::Research) => {
-                        push("--append-system-prompt");
-                        push(RESEARCH_PROMPT);
-                        // Web tools and sub-agents may run without asking,
-                        // even in Read only / Plan.
-                        push("--allowedTools");
-                        push("WebSearch WebFetch Agent");
-                    }
-                    Some(Mode::Visualize) => {
-                        push("--append-system-prompt");
-                        push(VISUALIZE_PROMPT);
-                    }
-                    Some(m @ (Mode::Design | Mode::Illustrate)) => {
-                        push("--append-system-prompt");
-                        push(m.prompt());
-                    }
-                    None => {}
+                if skills.has(Mode::Study) {
+                    // Claude Code's own built-in "Learning" output style.
+                    push("--settings");
+                    push(r#"{"outputStyle":"Learning"}"#);
+                }
+                if skills.has(Mode::Research) {
+                    // Web tools and sub-agents may run without asking,
+                    // even in Read only / Plan.
+                    push("--allowedTools");
+                    push("WebSearch WebFetch Agent");
+                }
+                if let Some(text) = &instructions {
+                    push("--append-system-prompt");
+                    push(text);
                 }
             }
             Provider::Antigravity => {
@@ -399,13 +524,13 @@ impl Provider {
                     push("-c");
                     push(&format!("model_reasoning_effort={}", toml(e)));
                 }
-                if let Some(m) = mode {
+                if let Some(text) = &instructions {
                     push("-c");
-                    push(&format!("developer_instructions={}", toml(m.prompt())));
-                    if m == Mode::Research {
-                        push("-c");
-                        push("web_search=\"live\"");
-                    }
+                    push(&format!("developer_instructions={}", toml(text)));
+                }
+                if skills.has(Mode::Research) {
+                    push("-c");
+                    push("web_search=\"live\"");
                 }
             }
         }
@@ -1561,7 +1686,7 @@ mod tests {
 
     #[test]
     fn args_per_permission() {
-        let a = Provider::Codex.args(Permission::Manual, None, Some("gpt-6.2-sol"), Some("high"), None);
+        let a = Provider::Codex.args(Permission::Manual, None, Some("gpt-6.2-sol"), Some("high"), &Skills::default());
         assert_eq!(
             a,
             ["app-server", "-c", "analytics.enabled=false", "-c", "feedback.enabled=false", "-c", "model=\"gpt-6.2-sol\"", "-c", "model_reasoning_effort=\"high\""]
@@ -1581,20 +1706,20 @@ mod tests {
         assert_eq!(private["params"]["ephemeral"], true);
         assert!(private["params"]["threadId"].is_null());
 
-        let c = Provider::Claude.args(Permission::Manual, Some("s1"), Some("opus"), Some("xhigh"), None);
+        let c = Provider::Claude.args(Permission::Manual, Some("s1"), Some("opus"), Some("xhigh"), &Skills::default());
         assert!(c.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == "default"));
         assert!(c.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio"), "Manual asks Wren");
         assert!(c.ends_with(&["--resume".into(), "s1".into(), "--model".into(), "opus".into(), "--effort".into(), "xhigh".into()]));
-        let auto = Provider::Claude.args(Permission::Auto, None, None, None, None);
+        let auto = Provider::Claude.args(Permission::Auto, None, None, None, &Skills::default());
         assert!(auto.windows(2).any(|w| w[0] == "--permission-mode" && w[1] == "auto"));
-        let full = Provider::Claude.args(Permission::Full, None, None, None, None);
+        let full = Provider::Claude.args(Permission::Full, None, None, None, &Skills::default());
         assert!(full.contains(&"--dangerously-skip-permissions".to_string()));
         // `--permission-prompts none` would remove the AskUserQuestion tool.
         for a in [&auto, &full] {
             assert!(a.windows(2).any(|w| w[0] == "--permission-prompt-tool" && w[1] == "stdio"), "question forms work");
             assert!(!a.contains(&"--permission-prompts".to_string()));
         }
-        let g = Provider::Antigravity.args(Permission::Manual, None, Some(""), None, None);
+        let g = Provider::Antigravity.args(Permission::Manual, None, Some(""), None, &Skills::default());
         assert!(g.windows(2).any(|w| w[0] == "--mode" && w[1] == "default"));
         assert!(!g.contains(&"--model".to_string()), "empty model = CLI default");
         // Old saved values still load.
@@ -1606,21 +1731,21 @@ mod tests {
 
     #[test]
     fn mode_flags() {
-        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Study));
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Study]));
         let i = c.iter().position(|x| x == "--settings").unwrap();
         assert_eq!(c[i + 1], r#"{"outputStyle":"Learning"}"#);
         assert!(c.contains(&"--append-system-prompt".to_string()));
         assert!(!c.contains(&"--effort".to_string()), "study keeps the default effort");
 
-        let r = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Research));
+        let r = Provider::Claude.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Research]));
         let i = r.iter().position(|x| x == "--allowedTools").unwrap();
         assert_eq!(r[i + 1], "WebSearch WebFetch Agent");
         let i = r.iter().position(|x| x == "--effort").unwrap();
         assert_eq!(r[i + 1], "high");
-        let r2 = Provider::Claude.args(Permission::Manual, None, None, Some("low"), Some(Mode::Research));
+        let r2 = Provider::Claude.args(Permission::Manual, None, None, Some("low"), &Skills::of(&[Mode::Research]));
         assert!(r2.windows(2).any(|w| w[0] == "--effort" && w[1] == "low"), "the user's effort wins");
 
-        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Research));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Research]));
         assert!(x.contains(&"web_search=\"live\"".to_string()));
         assert!(x.contains(&"model_reasoning_effort=\"high\"".to_string()));
         let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
@@ -1628,21 +1753,21 @@ mod tests {
         let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
         assert_eq!(v, RESEARCH_PROMPT);
 
-        let g = Provider::Antigravity.args(Permission::Manual, None, None, None, Some(Mode::Research));
+        let g = Provider::Antigravity.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Research]));
         assert!(!g.contains(&"--effort".to_string()));
-        assert!(Mode::Study.wrap_message("why?").ends_with("</wren_mode>\n\nwhy?"));
+        assert!(Skills::of(&[Mode::Study]).wrap_message("why?", false).ends_with("</wren_mode>\n\nwhy?"));
     }
 
     #[test]
     fn design_mode_reaches_every_cli() {
         assert_eq!(serde_json::from_str::<Mode>("\"design\"").unwrap(), Mode::Design);
-        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Design));
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Design]));
         assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == DESIGN_PROMPT));
-        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Design));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Design]));
         let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
         let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
         assert_eq!(v, DESIGN_PROMPT);
-        assert!(Mode::Design.wrap_message("a login page").contains("designs/versions/"));
+        assert!(Skills::of(&[Mode::Design]).wrap_message("a login page", false).contains("designs/versions/"));
         for lib in ["react", "lucide-react", "recharts", "Tailwind"] {
             assert!(DESIGN_PROMPT.contains(lib), "{lib}");
         }
@@ -1651,9 +1776,9 @@ mod tests {
     #[test]
     fn illustrate_mode_and_codex_pictures() {
         assert_eq!(serde_json::from_str::<Mode>("\"illustrate\"").unwrap(), Mode::Illustrate);
-        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Illustrate));
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Illustrate]));
         assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == ILLUSTRATE_PROMPT));
-        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Illustrate));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Illustrate]));
         let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
         let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
         assert_eq!(v, ILLUSTRATE_PROMPT);
@@ -1671,11 +1796,49 @@ mod tests {
     }
 
     #[test]
+    fn skills_combine_with_lean_memory() {
+        for id in ["ask", "plan", "review", "tests", "explain"] {
+            assert!(serde_json::from_str::<Mode>(&format!("\"{id}\"")).is_ok(), "{id}");
+        }
+        let sk: Skills = serde_json::from_str(r#"{"modes":["ask","design"],"custom":[{"name":"Terse","prompt":"Answer in 3 lines."}],"leanMemory":true}"#).unwrap();
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &sk);
+        let prompts: Vec<&String> = c.windows(2).filter(|w| w[0] == "--append-system-prompt").map(|w| &w[1]).collect();
+        assert_eq!(prompts.len(), 1, "one system prompt with everything");
+        let p = prompts[0];
+        assert!(p.starts_with(LEAN_MEMORY_PROMPT));
+        for must in [ASK_PROMPT, ASK_CLAUDE, DESIGN_PROMPT, "\"Terse\" is on:\nAnswer in 3 lines.", "Several Wren skills"] {
+            assert!(p.contains(must), "{must}");
+        }
+        assert!(!p.contains("wren-questions"), "Claude uses its own form tool");
+
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, &sk);
+        let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
+        let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
+        assert!(v.contains(ASK_TEXT) && v.contains("```wren-questions") && v.starts_with(LEAN_MEMORY_PROMPT));
+
+        // Antigravity: the memory rule once per process, the skills with every message.
+        let first = sk.wrap_message("hi", true);
+        assert!(first.starts_with("<wren_memory>") && first.contains(ASK_TEXT) && first.ends_with("</wren_mode>\n\nhi"));
+        let later = sk.wrap_message("hi", false);
+        assert!(!later.contains("<wren_memory>") && later.contains("<wren_mode>"));
+        assert_eq!(Skills::default().wrap_message("hi", true), "hi");
+
+        // Lean memory alone; nothing at all.
+        let lean = Skills { lean_memory: true, ..Default::default() };
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &lean);
+        assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == LEAN_MEMORY_PROMPT));
+        assert!(!Provider::Claude.args(Permission::Manual, None, None, None, &Skills::default()).contains(&"--append-system-prompt".to_string()));
+        // An empty custom skill adds nothing.
+        let empty = Skills { custom: vec![CustomSkill { name: "x".into(), prompt: "  ".into() }], ..Default::default() };
+        assert_eq!(empty.instructions(Provider::Codex), None);
+    }
+
+    #[test]
     fn visualize_mode_and_browser_tool() {
-        let c = Provider::Claude.args(Permission::Manual, None, None, None, Some(Mode::Visualize));
+        let c = Provider::Claude.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Visualize]));
         assert!(c.windows(2).any(|w| w[0] == "--append-system-prompt" && w[1] == VISUALIZE_PROMPT));
         assert!(VISUALIZE_PROMPT.contains("visuals/"));
-        let x = Provider::Codex.args(Permission::Manual, None, None, None, Some(Mode::Visualize));
+        let x = Provider::Codex.args(Permission::Manual, None, None, None, &Skills::of(&[Mode::Visualize]));
         let d = x.iter().find(|a| a.starts_with("developer_instructions=")).unwrap();
         let v: String = serde_json::from_str(d.trim_start_matches("developer_instructions=")).unwrap();
         assert_eq!(v, VISUALIZE_PROMPT);

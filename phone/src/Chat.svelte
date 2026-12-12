@@ -282,7 +282,7 @@
   <button class="chips" onclick={() => (showSettings = true)}>
     <span class="chip" style={`--c: var(--series-${meta.provider})`}>{meta.accountName || 'No account'}</span>
     <span class="chip" class:danger={meta.permission === 'full'}>{({ manual: 'Manual', auto: 'Auto', plan: 'Plan', full: 'Full access' })[meta.permission]}</span>
-    {#if meta.mode}<span class="chip">{MODES[meta.mode].label}</span>{/if}
+    {#if meta.skillNames?.length}{#each meta.skillNames as n (n)}<span class="chip">{n}</span>{/each}{:else if meta.mode}<span class="chip">{MODES[meta.mode].label}</span>{/if}
     <span class="chip muted">Change…</span>
   </button>
 

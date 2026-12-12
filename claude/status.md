@@ -13,6 +13,8 @@ Still unverified on the Mac: real plan-limit numbers from signed-in accounts (sh
 
 ## Next steps
 
+- Skills + lean memory (0.3.8): try real turns: Ask me first with Codex/Antigravity (the ```wren-questions form) and Claude (5 questions in 2+ forms); Split on a project with a big CLAUDE.md and long test files.
+
 - Illustrate (0.3.7): try a real turn with Codex (image_gen + savedPath copy) and Claude (vector only); check the viewer in the native panel.
 
 0. Phone link: done (user tested on a real phone 2026-12-07, released as 0.3.0).

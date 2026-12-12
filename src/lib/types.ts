@@ -19,7 +19,9 @@ export interface PaneConfig {
   model?: string;
   /** Effort tier ('' = the model's default). */
   effort?: string;
-  /** Study / Deep research (null = normal). */
+  /** Skills that are on, any mix: Mode ids and custom skills ('c:<id>'). */
+  skills?: string[];
+  /** Older saves: the single skill. Read once into `skills`. */
   mode?: Mode | null;
   /** GitHub account gh and git use in this pane ('' = the computer's normal setup). */
   githubAccountId?: string;
@@ -33,8 +35,8 @@ export interface PaneConfig {
   imageAi?: boolean | null;
 }
 
-/** Study / Deep research / Visualize / Design / Illustrate (the Skills menu in the message box). */
-export type Mode = 'study' | 'research' | 'visualize' | 'design' | 'illustrate';
+/** Wren's built-in skills (the Skills menu in the message box). */
+export type Mode = 'study' | 'research' | 'visualize' | 'design' | 'illustrate' | 'ask' | 'plan' | 'review' | 'tests' | 'explain';
 
 export const MODES: Record<Mode, { label: string; hint: string }> = {
   study: { label: 'Study', hint: 'Tutor mode: explains step by step, gives hints before answers and checks your understanding.' },
@@ -54,6 +56,11 @@ export const MODES: Record<Mode, { label: string; hint: string }> = {
     label: 'Illustrate',
     hint: 'Makes images (graphical abstracts, figures, posters, illustrations, icons) from your prompt, files or a folder: saved in images/, every version kept, exported as PNG, TIFF, PDF and SVG.',
   },
+  ask: { label: 'Ask me first', hint: 'Before it starts, the AI asks you at least 5 questions in clickable forms, then builds what you answered.' },
+  plan: { label: 'Plan first', hint: 'Writes a step-by-step plan in .wren/memory/ and waits for your OK before changing any code.' },
+  review: { label: 'Code review', hint: 'Reviews your changes for bugs, security and clean-ups, by severity. Changes nothing unless you ask.' },
+  tests: { label: 'Write tests', hint: 'Adds small, focused tests, runs only those and keeps the test map up to date.' },
+  explain: { label: 'Explain code', hint: 'Walks through code in plain words with a map of how the parts connect. Changes nothing.' },
 };
 
 /** Events from a pane's browser panel (see src-tauri/src/browser.rs). */
@@ -154,6 +161,8 @@ export interface Conversation {
   permission: Permission;
   model: string;
   effort: string;
+  skills?: string[];
+  /** Older saves. */
   mode?: Mode | null;
   sessionId: string | null;
   createdAt: number;
