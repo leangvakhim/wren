@@ -163,7 +163,7 @@ fn inches(v: &str) -> Option<f64> {
         "pc" => 6.0,
         _ => return None,
     };
-    (n > 0.0).then(|| n / per_inch)
+    (n > 0.0).then_some(n / per_inch)
 }
 
 /// The physical width (inches) and viewBox width the root `<svg>` declares.
