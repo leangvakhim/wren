@@ -13,6 +13,7 @@ Still unverified on the Mac: real plan-limit numbers from signed-in accounts (sh
 
 ## Next steps
 
+- Journal skill (0.4.1, see `journal.md`): stages 1 + 2 tried with real Claude Sonnet through the CLI (stops, paywalled list, DOIs all real). NOT verified: stages 3-9, Codex and Antigravity, the question forms inside the running app, the last wording change (web search + follow references) with a real AI.
 - 0.4.0 (2026-12-25): own models, background tasks and code changes are built from the mockup `designs/models-background-changes.jsx` (see `models.md`, `background-tasks.md`, `code-changes.md`). NOT verified in the running app: a real AI turn with the changes block, the quit question (window close + Cmd+Q), "Open in my editor", the native page next to the Changes tab, Windows / Linux.
 - Memory moved to `.wren/memory/` (2026-12-12): claude.md / AGENTS.md are short pointers; the old `claude/` folder is kept but stale (user's choice). Delete it once the new layout has proven itself; Playwright scripts in `/tmp/wren-pw` other than `skills-memory.cjs` are gone (see `tests.md`).
 - Cleanup rule (2026-12-12): written in CLAUDE.md. The user also wants it as a Wren feature (to build as its own task): a Settings switch, "Clean up after each task", off by default, that tells the pane's AI to stop the processes it started and run the project's clean command (e.g. `cargo clean`), keeping node_modules, with one short report line.

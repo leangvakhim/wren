@@ -26,6 +26,7 @@ Read this index, then open ONLY the files whose row matches the task. Don't read
 | `browser.md` | Browser panel, AI browser (MCP), Visualize, Code tab |
 | `design-icons.md` | Design mode (runtime, versions), folder icons |
 | `illustrate.md` | Illustrate skill: images/, size presets + journal rules, exports, Codex image_gen |
+| `journal.md` | Journal skill: 9 stages from idea to published paper, `journal/` folder, paywalled papers |
 | `skills-memory.md` | Skills menu (combine, custom, Ask first / Plan / Review / Tests / Explain), lean project memory |
 | `release.md` | Release setup, updater, Reset Wren, update popup |
 | `ci-cd.md` | CI/CD workflows, private source + `wren-releases`, Mac runner |

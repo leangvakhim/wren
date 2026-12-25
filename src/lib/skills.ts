@@ -27,6 +27,7 @@ export const SKILLS: Skill[] = [
   { id: 'explain', group: 'Learn', name: 'Explain code', cmd: 'explain', desc: 'Walks through code in plain words with a map of the parts; no edits' },
   { id: 'study', group: 'Learn', name: 'Study', cmd: 'study', desc: 'A patient tutor: explains step by step and checks you understood' },
   { id: 'research', group: 'Research', name: 'Deep research', cmd: 'research', desc: 'Searches the web widely, then saves a cited report in research/' },
+  { id: 'journal', group: 'Research', name: 'Journal', cmd: 'journal', desc: 'From idea to published paper: related work, novelty check, small experiments, drafts and reviews, in journal/' },
   { id: 'design', group: 'Build', name: 'Design', cmd: 'design', desc: 'A polished UI or web page in designs/, live in the browser panel' },
   { id: 'visualize', group: 'Build', name: 'Visualize', cmd: 'visualize', desc: 'An animated explainer page in visuals/, opened in the browser panel' },
   { id: 'illustrate', group: 'Build', name: 'Illustrate', cmd: 'illustrate', desc: 'Graphical abstracts, figures, posters, illustrations and icons in images/, exported as PNG, TIFF, PDF, SVG' },

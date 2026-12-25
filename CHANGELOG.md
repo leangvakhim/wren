@@ -23,6 +23,29 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.4.1
+
+**Journal: a research partner from the first idea to a published paper.** A new
+skill that finds related work, checks whether an idea is really new, and helps
+you test, write and submit it.
+
+### New
+- **Journal skill** (Skills → Journal, or type `/journal`): works in 9 stages:
+  topic, search, reading, gaps, novelty, experiments, writing, submission and
+  review. It stops for your decision after each one, and continues from
+  `journal/status.md` in a new chat.
+- **Open and paywalled papers**: it saves and reads the open ones. For the
+  others it gives you the links; you download them with your own access into
+  `journal/papers/`. It waits only for the few papers that could decide whether
+  your idea is new.
+- **Novelty check**: each idea comes with the closest existing papers, the exact
+  difference, what would prove it wrong, and a small experiment before you
+  spend months on it.
+- **Writing help**: drafts one section at a time in your journal's template,
+  from verified results and papers only, and marks what is missing.
+- Works with Claude Code, Codex and Antigravity. It uses more of your plan than
+  a normal chat.
+
 ## 0.4.0
 
 **Your own models, tasks that keep running, and every code change in view.** Add

@@ -46,6 +46,11 @@
       codex: 'Live web search, high reasoning effort. Uses more of your plan.',
       antigravity: "Antigravity's own web search + research instructions",
     },
+    journal: {
+      claude: 'Web search + fetch, high effort, a question form after each stage; files in journal/. Uses more of your plan.',
+      codex: 'Live web search, high reasoning effort, a question form after each stage; files in journal/. Uses more of your plan.',
+      antigravity: "Antigravity's own web search + journal instructions sent with each message; files in journal/",
+    },
     visualize: {
       claude: 'Visualization instructions; the page opens in the browser panel',
       codex: 'Visualization instructions; the page opens in the browser panel',

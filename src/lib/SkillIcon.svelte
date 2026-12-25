@@ -14,6 +14,8 @@
     <path d="M3 3v18h18" /><path d="M7 15c3-8 6 4 9-4 1-2.5 2.5-3.5 4-3" />
   {:else if mode === 'research'}
     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h5" /><path d="M14 2v6h6v3" /><circle cx="16" cy="16" r="3" /><path d="m21 21-2.8-2.8" />
+  {:else if mode === 'journal'}
+    <path d="M6 3h13v18H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M4 17.5A2 2 0 0 1 6 16h13" /><path d="M9 7.5h6M9 11h4" />
   {:else if mode === 'ask'}
     <path d="M21 12a8 8 0 0 1-11.8 7L4 20.5l1.5-5A8 8 0 1 1 21 12z" /><path d="M10.2 9.5a2 2 0 1 1 2.8 1.8c-.6.3-1 .8-1 1.5" /><circle cx="12" cy="15.6" r="0.6" fill="currentColor" />
   {:else if mode === 'plan'}

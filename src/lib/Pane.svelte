@@ -1209,6 +1209,7 @@
     '': ['Explain how this project is organised', 'Find the slowest part of this code and suggest a fix', 'Write tests for the most important function'],
     study: ['Teach me how this project works, step by step', 'Explain recursion with a small example, then quiz me', 'Help me understand Git branches'],
     research: ['Compare the main ways to deploy a web app, with sources', 'What are the current best practices for passkeys?', 'Summarise recent research on remote work and productivity'],
+    journal: ['Find papers related to the PDF in this folder', 'Suggest new ideas based on the papers in this folder, and check if they were already done', 'Continue my paper from journal/status.md'],
     design: ['A pricing page with monthly and yearly plans', 'A settings window with tabs, in light and dark', 'A dashboard for daily sales'],
     visualize: ['Show how a hash map stores and finds keys', 'Animate how binary search narrows the range', 'Show how HTTPS sets up a secure connection'],
     illustrate: ['A graphical abstract for the paper I attached', 'A workflow diagram of the method in the methods/ folder', 'A clean app icon of a wren on a branch'],
@@ -1222,6 +1223,7 @@
   const SKILL_VERB: Record<string, string> = {
     study: 'teach you',
     research: 'research',
+    journal: 'research with you',
     design: 'design',
     illustrate: 'illustrate',
     visualize: 'explain visually',
@@ -1829,6 +1831,7 @@
   /** What a skill adds when it's turned on (the note in the chat). */
   const SKILL_NOTES: Partial<Record<Mode, string>> = {
     research: 'The final report is also saved in the project folder under research/.',
+    journal: 'Describe your topic or attach a paper. It works in 9 stages, from topic to reviews, and waits for your OK after each one. Papers behind a paywall are listed with links: save them in journal/papers/ and tell it when they are there. Everything is kept in journal/.',
     visualize: 'Ask about an idea or algorithm: the animation is saved under visuals/ and opens in the browser panel.',
     design: 'Describe a screen, page or component: it is saved under designs/, opens in the browser panel, and Wren keeps every version (‹ › in the panel).',
     illustrate: 'Describe the image, attach the paper or files, or name a folder. Pick a size with the size button. It is saved under images/, opens in the browser panel, every version is kept, and Wren exports PNG, TIFF, PDF and SVG to images/export/.',
@@ -2991,7 +2994,7 @@
         oninput={() => { slashOff = false; slashIdx = 0; }}
         aria-controls={slashList.length ? `${paneId}-slash` : undefined}
         onpaste={onPaste}
-        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : refs.length ? 'What should change in these lines?' : hasSkill('research') ? `Research question for ${providerLabel}` : hasSkill('study') ? `What do you want to learn? (${providerLabel})` : hasSkill('design') ? `What should ${providerLabel} design?` : hasSkill('illustrate') ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
+        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : refs.length ? 'What should change in these lines?' : hasSkill('research') ? `Research question for ${providerLabel}` : hasSkill('journal') ? `Your research topic, or a paper to start from (${providerLabel})` : hasSkill('study') ? `What do you want to learn? (${providerLabel})` : hasSkill('design') ? `What should ${providerLabel} design?` : hasSkill('illustrate') ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">

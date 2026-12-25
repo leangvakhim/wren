@@ -36,13 +36,17 @@ export interface PaneConfig {
 }
 
 /** Wren's built-in skills (the Skills menu in the message box). */
-export type Mode = 'study' | 'research' | 'visualize' | 'design' | 'illustrate' | 'ask' | 'plan' | 'review' | 'tests' | 'explain';
+export type Mode = 'study' | 'research' | 'journal' | 'visualize' | 'design' | 'illustrate' | 'ask' | 'plan' | 'review' | 'tests' | 'explain';
 
 export const MODES: Record<Mode, { label: string; hint: string }> = {
   study: { label: 'Study', hint: 'Tutor mode: explains step by step, gives hints before answers and checks your understanding.' },
   research: {
     label: 'Deep research',
     hint: 'Searches the web widely, checks sources against each other and writes a cited report (saved in the folder). Uses more of your plan.',
+  },
+  journal: {
+    label: 'Journal',
+    hint: 'A research partner from the first idea to a published paper: finds related papers, lists the paywalled ones for you to download, checks and tests new ideas, then helps you write, submit and answer reviewers. Saved in journal/. Uses more of your plan.',
   },
   visualize: {
     label: 'Visualize',

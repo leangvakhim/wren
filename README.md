@@ -313,6 +313,12 @@ Server setup: [website/deploy.md, Part 9](website/deploy.md#part-9--feedback-inb
     parallel sub-agents; Codex: live web search; Antigravity: its own search),
     checks sources and writes a cited report. The report is also saved in the
     project folder under `research/`. It uses more of your plan.
+  - *Journal*: a research partner from the first idea to a published paper, in 9
+    stages (topic, search, reading, gaps, novelty, experiments, writing,
+    submission, review). It waits for your OK after each stage, lists paywalled
+    papers with links for you to download into `journal/papers/`, and checks a
+    new idea against existing papers and with a small experiment. Its files are
+    in `journal/`. It uses more of your plan.
   - *Design*: designs screens, web pages and components like Claude's
     artifacts. Each design is one file in `designs/` (an HTML page, or a React
     component with Tailwind, Lucide icons and Recharts, all bundled with Wren
