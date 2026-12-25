@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke, Channel } from '@tauri-apps/api/core';
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, type Snippet } from 'svelte';
   import type { BrowserEvent } from './types';
   import CodeView from './CodeView.svelte';
   import { copyText } from './markdown';
@@ -14,16 +14,24 @@
    * a read-only copy of their HTML.
    * Designs (designs/<name>.html|.jsx|.tsx) get a version bar: step through
    * the versions Wren kept and restore one (see src-tauri/src/designs.rs).
+   * The Changes tab shows the code this chat changed (`changes`).
    */
   let {
     paneId,
     onclose,
     onrestore,
+    tab = $bindable('preview'),
+    changes,
+    changeCount = 0,
   }: {
     paneId: string;
     onclose: () => void;
     /** An older design version was restored: a note for the AI's next message. */
     onrestore?: (note: string) => void;
+    tab?: 'preview' | 'code' | 'changes';
+    /** The Changes tab. */
+    changes?: Snippet;
+    changeCount?: number;
   } = $props();
 
   let holder: HTMLDivElement | undefined = $state();
@@ -38,7 +46,6 @@
   let pageUrl = $state('');
 
   type Source = { kind: 'file' | 'web'; name: string; path: string | null; text: string | null; mtime: number; editable: boolean; note: string | null };
-  let tab = $state<'preview' | 'code'>('preview');
   let code: CodeView | undefined = $state();
   /** The source shown in the Code tab, and the address it belongs to. */
   let src = $state<(Source & { text: string }) | null>(null);
@@ -206,11 +213,11 @@
 
   // ---- the Code tab ----
 
-  async function showTab(next: 'preview' | 'code') {
+  async function showTab(next: 'preview' | 'code' | 'changes') {
     if (next === tab) return;
-    if (next === 'preview') {
+    if (next !== 'code') {
       await flushSave();
-      tab = 'preview';
+      tab = next;
       return;
     }
     tab = 'code';
@@ -367,6 +374,7 @@
 
 <div class="browser" role="region" aria-label="Browser">
   <form class="toolbar" onsubmit={submit}>
+    {#if tab !== 'changes'}
     <button type="button" class="ghost ib" onclick={() => nav('back')} aria-label="Back" title="Back">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
     </button>
@@ -392,19 +400,23 @@
       autocomplete="off"
       title={title || address}
     />
+    {/if}
     <div class="tabs" role="tablist" aria-label="Show">
       <button type="button" role="tab" aria-selected={tab === 'preview'} class:on={tab === 'preview'} onclick={() => showTab('preview')} title="The page">Preview</button>
       <button type="button" role="tab" aria-selected={tab === 'code'} class:on={tab === 'code'} onclick={() => showTab('code')} disabled={!canCode} title={canCode ? "The page's code (HTML, CSS and JavaScript)" : 'Open a page first'}>Code</button>
+      {#if changes}<button type="button" role="tab" aria-selected={tab === 'changes'} class:on={tab === 'changes'} onclick={() => showTab('changes')} title="The code this chat changed">Changes{changeCount ? ` ${changeCount}` : ''}</button>{/if}
     </div>
+    {#if tab === 'changes'}<span class="fill"></span>{:else}
     <button type="button" class="ghost ib" onclick={() => openOutside()} disabled={!address} aria-label="Open in your browser" title="Open in your browser">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
     </button>
+    {/if}
     <button type="button" class="ghost ib" onclick={onclose} aria-label="Close the browser" title="Close the browser">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
     </button>
   </form>
-  {#if loading}<div class="progress" aria-hidden="true"></div>{/if}
-  {#if design && created && stops.length}
+  {#if loading && tab !== 'changes'}<div class="progress" aria-hidden="true"></div>{/if}
+  {#if design && created && stops.length && tab !== 'changes'}
     <div class="designbar" class:old={viewingOld} role="group" aria-label={design.kind === 'image' ? 'Image versions' : 'Design versions'}>
       <span class="dname" title={design.kind === 'image' ? `Image: images/${design.name}` : `Design: designs/${design.name}`}>
         {#if design.kind === 'image'}
@@ -444,7 +456,9 @@
     </div>
   {/if}
   <div class="holder" bind:this={holder}>
-    {#if notice}
+    {#if tab === 'changes' && changes}
+      {@render changes()}
+    {:else if notice}
       <div class="notice" role="alert">
         <p>{notice.text}</p>
         <div class="row">
@@ -524,6 +538,7 @@
   .toolbar { display: flex; align-items: center; gap: 4px; padding: 6px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
   .ib { padding: 4px 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex-shrink: 0; }
   .ib:hover:not(:disabled) { color: var(--text); }
+  .fill { flex: 1; }
   .address {
     flex: 1;
     min-width: 0;

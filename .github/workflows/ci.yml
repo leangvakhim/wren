@@ -137,6 +137,8 @@ jobs:
       - name: JS tests (limits, relay)
         run: |
           node --experimental-strip-types --no-warnings src/lib/limits.test.ts
+          node --experimental-strip-types --no-warnings src/lib/myModels.test.ts
+          node --experimental-strip-types --no-warnings src/lib/changes.test.ts
           npm test --prefix relay
 
       - name: cargo clippy

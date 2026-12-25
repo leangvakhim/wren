@@ -294,3 +294,8 @@ code { font-family: var(--mono); }
 .ib.on { color: var(--accent); }
 .ib:disabled { opacity: 0.45; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .ib, .pm-switch, .pm-switch::after { transition: none; } }
+
+/* A small turning ring: something runs (sidebar, background tasks) */
+.wspin { flex: none; display: inline-block; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent-fill) 30%, transparent); border-top-color: var(--accent-fill); animation: wspin 0.9s linear infinite; }
+@keyframes wspin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .wspin { animation: none; border-color: var(--accent-fill); } }

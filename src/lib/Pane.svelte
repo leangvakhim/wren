@@ -15,10 +15,14 @@
   import { answersMessage, memoryChoice, memoryStarted, offerSplit, parseQuestionBlock, setMemoryChoice, splitMessage, stamp, type MemoryStatus } from './leanMemory';
   import QuestionCard from './QuestionCard.svelte';
   import BrowserPanel from './BrowserPanel.svelte';
+  import ChangeBlock from './ChangeBlock.svelte';
+  import ChangesPanel from './ChangesPanel.svelte';
+  import { namedIn, pathFor, shared, withRefs, workEnded, workStarted, type LineRef } from './changes';
   import { applyLimitEvent, dismissedWarnings, levelOf, planLimits, refreshLimits, resetText, usedNow } from './planLimits.svelte';
   import { estimateCost } from './pricing';
   import { getConversation, history, renameConversation, saveConversation } from './history.svelte';
-  import { modelLists, modelName, modelsKey } from './models.svelte';
+  import { ensureModels, modelLists, modelName, modelsKey } from './models.svelte';
+  import { currentModel, modelsFor, startWith } from './myModels.svelte';
   import { settings } from './settings.svelte';
   import { firstLine, notify, type NotifyKind } from './notify.svelte';
   import { buildRecap, formatWait, isLimitMessage, isRecapBubble, parseResetTime } from './limits';
@@ -29,7 +33,7 @@
   import { paneChanged, pushToPhones, registerPane, remote, unregisterPane, type PaneRemote } from './remote.svelte';
   import type { PhonePaneMeta } from './remoteTypes';
   import { BIRD_WORDS, cardLabel, fmtDuration, groupTurns, stepLabel, type Item as ChatItem } from './chatView';
-  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type Mode, type Permission, type Question, type Attachment, type SentFile, type Conversation, type Msg, type PaneConfig, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
+  import { MODES, PROVIDERS, PERMISSIONS, normalizePermission, type AnswerChanges, type ChangedFile, type ChangeHunk, type Mode, type Permission, type Question, type Attachment, type SentFile, type Conversation, type Msg, type PaneActions, type PaneConfig, type PaneWork, type Provider, type Totals, type UiEvent, type UsageRecord } from './types';
 
   let {
     paneId,
@@ -44,6 +48,9 @@
     closable = false,
     onclose,
     onwork,
+    background = false,
+    onleave,
+    onmodels,
   }: {
     paneId: string;
     index: number;
@@ -58,10 +65,17 @@
     onconv?: (id: string | null) => void;
     /** Show the × button (hidden when this is the only pane). */
     closable?: boolean;
-    /** Removes this pane from the window. */
-    onclose?: () => void;
+    /** Removes this pane from the window; `working` = its task goes on in the background. */
+    onclose?: (working: boolean) => void;
     /** Tells the window whether this pane works / is paused (for "Pause all"). */
-    onwork?: (busy: boolean, paused: boolean) => void;
+    onwork?: (w: PaneWork) => void;
+    /** The task runs without a pane on screen (this component stays alive, hidden). */
+    background?: boolean;
+    /** This pane works and something else should be shown here: the window moves
+     *  the task to the background and returns the pane that takes its place. */
+    onleave?: () => Promise<PaneActions | null>;
+    /** Opens Settings → Models on this AI. */
+    onmodels?: () => void;
   } = $props();
 
   // Older saves had one skill in `mode`.
@@ -239,6 +253,7 @@
   /** Open an address in this pane's browser panel. */
   async function openInBrowser(url: string) {
     browserOpen = true;
+    panelTab = 'preview';
     await tick();
     browser?.go(url);
   }
@@ -250,6 +265,113 @@
     } catch (e) {
       push({ role: 'error', text: String(e) });
     }
+  }
+
+  // ---- what each answer changed in the code (changes.rs, ChangeBlock.svelte) ----
+  let panelTab = $state<'preview' | 'code' | 'changes'>('preview');
+  /** The project folder before the last message; every end of its task compares with it. */
+  let snap: { root: string; tree: string } | null = null;
+  let snapFor = -1;
+  /** Undone / redone changes the AI doesn't know about yet: sent with the next message. */
+  let undoNotes = new Map<string, string>();
+  /** Lines you want to ask about, shown above the message box. */
+  let refs = $state<LineRef[]>([]);
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  /** Before a message goes out. Waits a moment at most, so a slow disk never holds it up. */
+  async function beginChanges(turn: number) {
+    snap = null;
+    snapFor = turn;
+    if (!config.cwd) return;
+    const taking = invoke<{ root: string; tree: string } | null>('changes_begin', { cwd: config.cwd })
+      .then((s) => {
+        if (snapFor !== turn || !s) return;
+        snap = s;
+        if (busy) workStarted(paneId, s.root);
+      })
+      .catch(() => {});
+    await Promise.race([taking, sleep(2500)]);
+  }
+
+  /** The task ended (or was stopped): its block goes under the answer. */
+  async function recordChanges() {
+    workEnded(paneId);
+    const s = snap;
+    const turn = snapFor;
+    const conv = convId;
+    if (!s) return;
+    let c: AnswerChanges;
+    try {
+      c = { root: s.root, ...(await invoke<Omit<AnswerChanges, 'root'>>('changes_end', s)) };
+    } catch {
+      return;
+    }
+    const u = conv === convId ? messages.findIndex((m) => m.id === turn && m.role === 'user') : -1;
+    if (u < 0) return;
+    let end = messages.findIndex((m, i) => i > u && m.role === 'user');
+    if (end < 0) end = messages.length;
+    const steps = messages.slice(u, end);
+    // Another pane worked in the same folder meanwhile: only the files this chat's steps name.
+    if (shared(paneId, s.root, turnSentAt)) c = namedIn(c, config.cwd, steps);
+    const before = steps.findIndex((m) => m.role === 'changes');
+    // The AI went on after the first end (a background command finished): the block is made again.
+    if (before >= 0) {
+      messages.splice(u + before, 1);
+      end--;
+    }
+    if (c.files.length || c.more) messages.splice(end, 0, { role: 'changes', id: nextId++, text: '', changes: c });
+    if (before >= 0 || c.files.length || c.more) persist();
+    scrollToEnd();
+  }
+
+  const answersWithChanges = $derived.by(() => {
+    const out: { m: Msg; asked: string }[] = [];
+    let asked = '';
+    for (const m of messages) {
+      if (m.role === 'user') asked = m.text;
+      else if (m.role === 'changes' && m.changes) out.push({ m, asked });
+    }
+    return out;
+  });
+
+  function showChanges() {
+    panelTab = 'changes';
+    browserOpen = true;
+  }
+
+  /** Undo / redo lines of an answer. Returns what couldn't be done ('' = all done). */
+  async function undoChanges(m: Msg, picks: { file: ChangedFile; hunks: ChangeHunk[] }[], undo: boolean): Promise<string> {
+    if (busy) return 'Wait until the task finishes.';
+    const c = m.changes;
+    if (!c || !picks.length) return '';
+    let failed: { path: string; why: string }[];
+    try {
+      failed = await invoke('changes_apply', { root: c.root, files: picks.map((p) => ({ ...$state.snapshot(p.file), hunks: $state.snapshot(p.hunks) })), undo });
+    } catch (e) {
+      return String(e);
+    }
+    for (const p of picks) {
+      if (failed.some((x) => x.path === p.file.path)) continue;
+      for (const h of p.hunks) {
+        h.undone = undo;
+        const key = `${m.id}|${p.file.path}|${h.new}`;
+        const what = `${undo ? 'undid' : 'put back'} your change in ${pathFor(config.cwd, c.root, p.file.path)} (around line ${Math.max(1, h.new)})`;
+        // Undone and redone before the next message: nothing to tell.
+        if (undoNotes.has(key)) undoNotes.delete(key);
+        else undoNotes.set(key, what);
+      }
+    }
+    persist();
+    return failed.length ? `Couldn't ${undo ? 'undo' : 'redo'} ${failed.map((x) => `${x.path}: ${x.why}`).join('; ')}.` : '';
+  }
+
+  function askAbout(m: Msg, r: LineRef) {
+    const ref = { ...r, path: pathFor(config.cwd, m.changes!.root, r.path) };
+    refs = [...refs.filter((x) => x.path !== ref.path || x.lines !== ref.lines), ref].slice(-6);
+    // In a narrow pane the panel covers the message box.
+    if (wcls !== 'l' && panelTab === 'changes') browserOpen = false;
+    tick().then(() => inputEl?.focus());
   }
 
   /** Same page twice (relative and full path) counts once. */
@@ -391,7 +513,39 @@
   /** A message sent while paused: it goes out when the task finishes. */
   let queued = $state<{ text: string; files: SentFile[] } | null>(null);
 
-  $effect(() => onwork?.(busy, paused));
+  $effect(() => {
+    onwork?.({
+      busy,
+      paused,
+      waiting: !!waiting,
+      needs: waitingQuestion ? 'question' : waitingApproval ? 'approval' : limitHit ? 'limit' : null,
+      ask: pendingAsk,
+      provider: config.provider,
+      title: headerTitle || 'New conversation',
+      since: turnStartedAt,
+      now: busy ? (lastStep ?? (thinking ? 'Thinking' : 'Working')) : '',
+      // A task that ends with an error says so in the background list.
+      failed: !busy && messages.filter((m) => m.role !== 'changes').at(-1)?.role === 'error',
+    });
+  });
+  const pendingAsk = $derived.by(() => {
+    const m = messages.find((x) => x.role === 'approval' && x.approvalState === 'waiting');
+    return m?.approvalId && m.tool !== 'ExitPlanMode' ? { id: m.id, title: `${m.tool}: ${m.text}` } : null;
+  });
+  /** Allow / Deny from the background list. */
+  export async function answerAsk(id: number, allow: boolean) {
+    const m = byId(id);
+    if (m?.approvalState === 'waiting') await answerApproval(m, allow ? 'allow' : 'deny');
+  }
+  /** What the AI does right now, for the background list ("Ran a command"). */
+  const lastStep = $derived.by(() => {
+    for (let i = messages.length - 1; i >= 0 && messages[i].role !== 'user'; i--) {
+      if (messages[i].role !== 'tool') continue;
+      const s = stepLabel(messages[i]);
+      return s.subject ? `${s.label}: ${s.subject}` : s.label;
+    }
+    return null;
+  });
 
   /** The pause is over (resumed, stopped, or the process went away): the work timer goes on without the paused time. */
   function clearPause() {
@@ -583,6 +737,13 @@
     endJump();
     pinned = false;
   }
+
+  // Back from the background (a hidden list forgets its place): the newest is in view.
+  let wasHidden = false;
+  $effect(() => {
+    if (!background && wasHidden) tick().then(() => listEl && (listEl.scrollTop = listEl.scrollHeight));
+    wasHidden = background;
+  });
 
   const reduceMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -1103,7 +1264,30 @@
     if (opened && installed[p] && accountOk) untrack(() => refreshLimits(id, p, 300_000));
   });
 
-  const modelList = $derived(modelLists[modelsKey(config.provider, config.accountId)]);
+  const modelList = $derived(modelsFor(config.provider, config.accountId));
+  // A version you replaced (or a model you removed): the chat goes on with the one in its place.
+  $effect(() => {
+    const id = config.model ?? '';
+    const want = currentModel(config.provider, config.accountId, id);
+    if (!opened || busy || want === id || !modelLists[modelsKey(config.provider, config.accountId)]) return;
+    untrack(() => {
+      setModel(want, config.effort ?? '');
+      changeModel();
+    });
+  });
+  /** Set the model; an effort it doesn't have goes back to Auto. */
+  function setModel(model: string, effort: string) {
+    config.model = model;
+    const m = modelsFor(config.provider, config.accountId)?.find((x) => (model ? x.id === model || x.resolved === model : x.is_default));
+    config.effort = !m || m.efforts.includes(effort) ? effort : '';
+  }
+  /** A new chat starts with the model you chose for new chats (if you did). */
+  function useStartModel(): boolean {
+    const s = startWith(config.provider, config.accountId);
+    if (!s || (s.model === (config.model ?? '') && s.effort === (config.effort ?? ''))) return false;
+    setModel(s.model, s.effort);
+    return true;
+  }
   const defaultModel = $derived(modelList?.find((m) => m.is_default) ?? modelList?.[0]);
 
   /** The model to price this pane's usage with. */
@@ -1455,6 +1639,7 @@
         checkRefusal(ev.error);
         expireApprovals();
         endTurn();
+        recordChanges();
         showFormAtEnd(!!ev.error);
         revertAfterRetry();
         applyPermissionAfterTurn();
@@ -1518,7 +1703,10 @@
         // The next message starts a new process with the current permission anyway.
         permissionChangedLive = false;
         expireApprovals();
-        if (busy) endTurn();
+        if (busy) {
+          endTurn();
+          recordChanges();
+        }
         if (pendingLimit) {
           const text = pendingLimit;
           pendingLimit = null;
@@ -1724,6 +1912,11 @@
   function resetView() {
     cancelEdit();
     forgetConversation();
+    snap = null;
+    snapFor = -1;
+    workEnded(paneId);
+    undoNotes.clear();
+    refs = [];
     recapFrom = null;
     folderMoved = null;
     messages = [];
@@ -1744,6 +1937,7 @@
     try {
       await invoke('new_conversation', { paneId });
       resetView();
+      if (useStartModel()) await changeModel();
       push({ role: 'info', text: 'New conversation started.' });
     } catch (e) {
       push({ role: 'error', text: String(e) });
@@ -1751,31 +1945,38 @@
   }
 
   // ---- closing this pane (the × button) ----
-  /** Shown when the pane is still working, so closing never cuts off a reply by surprise. */
-  let confirmClose = $state(false);
+  /** Works, or waits for a usage reset to go on: closing the pane keeps that running. */
   const working = $derived(busy || !!waiting);
 
-  // The task finished while the question was open: nothing left to confirm.
-  $effect(() => {
-    if (!working) confirmClose = false;
-  });
-
   function requestClose() {
-    if (working) confirmClose = true;
-    else close();
+    if (working) {
+      // The window keeps this task in the background (+page.svelte).
+      persist();
+      onclose?.(true);
+    } else close();
   }
 
-  async function stopAndClose() {
+  /** Resolves when this pane can take a conversation. */
+  export function whenOpened() {
+    return openedReady;
+  }
+  /** The chat was deleted in the sidebar: stop, and save nothing more. */
+  export async function discard() {
+    await stopTask();
+    convId = null;
+  }
+
+  /** Stop from the background list. */
+  export async function stopTask() {
+    stopWaiting();
     if (busy) await stop();
-    close();
   }
 
   function close() {
-    confirmClose = false;
     stopWaiting();
     // The conversation stays in the sidebar's local history so it can be reopened.
     persist();
-    onclose?.();
+    onclose?.(false);
   }
 
   async function stop() {
@@ -1789,6 +1990,7 @@
       expireApprovals();
       endTurn();
       revertAfterRetry();
+      recordChanges();
       push({ role: 'info', text: 'Stopped. Your next message continues this conversation.' });
       if (queued) {
         unqueue();
@@ -1804,6 +2006,8 @@
     config.accountId = bestAccountId(config.provider);
     config.model = '';
     config.effort = '';
+    ensureModels(config.provider, config.accountId);
+    useStartModel();
     continueWith('switch');
   }
 
@@ -1819,6 +2023,11 @@
 
   /** Open a saved conversation here and continue it (sidebar). */
   export async function openConversation(id: string) {
+    if (id === convId) return;
+    if (working) {
+      // The task keeps running; the chat opens in the pane that takes this place.
+      return void (await onleave?.())?.openConversation(id);
+    }
     try {
       if (busy) await invoke('stop_pane', { paneId });
       clearPause();
@@ -1828,7 +2037,7 @@
       config.accountId = conv.accountId;
       config.cwd = conv.cwd;
       config.permission = normalizePermission(conv.permission);
-      config.model = conv.model ?? '';
+      config.model = currentModel(conv.provider, conv.accountId, conv.model ?? '');
       config.effort = conv.effort ?? '';
       config.skills = liveSkills(conv.skills ?? (conv.mode ? [conv.mode] : []));
       await invoke('resume_conversation', { paneId, config: cfgOut(), sessionId: conv.sessionId });
@@ -1846,6 +2055,11 @@
       lastUserText = lastUser?.text ?? '';
       lastUserFiles = lastUser ? sentFiles(lastUser) : [];
       cancelEdit();
+      snap = null;
+      snapFor = -1;
+      workEnded(paneId);
+      undoNotes.clear();
+      refs = [];
       messages = (conv.messages ?? []).map(expireSaved);
       nextId = messages.reduce((mx, m) => Math.max(mx, m.id + 1), 0);
       totals = { ...emptyTotals(), ...(conv.totals ?? {}) };
@@ -1861,15 +2075,21 @@
   }
 
   /** Start a fresh conversation here (sidebar "New"). */
-  export function startNew() {
-    newConversation();
+  export async function startNew() {
+    if (working) {
+      return void (await onleave?.())?.startNew();
+    }
+    await newConversation();
   }
 
   /** A fresh conversation in another project folder (the sidebar's "+" on a folder). */
   export async function startNewIn(cwd: string) {
+    if (working) {
+      return void (await onleave?.())?.startNewIn(cwd);
+    }
     if (cwd === config.cwd) return newConversation();
-    if (busy) await stop();
     config.cwd = cwd;
+    useStartModel();
     if (opened) await applyConfig(`Folder set to ${cwd}`);
     else resetView();
   }
@@ -1905,7 +2125,7 @@
   }
 
   async function send() {
-    const text = input.trim();
+    let text = input.trim();
     if ((!text && !attachments.length) || (busy && !paused)) return;
     if (text === '\\new') {
       input = '';
@@ -1915,6 +2135,10 @@
     if (!config.cwd) {
       push({ role: 'error', text: 'Choose a project folder for this pane first.' });
       return;
+    }
+    if (refs.length && text) {
+      text = withRefs($state.snapshot(refs), text);
+      refs = [];
     }
     input = '';
     const files: SentFile[] = attachments.map(({ preview: _p, ...f }) => f);
@@ -1963,7 +2187,7 @@
     pendingLimit = null;
     sawLimitEvent = false;
     longPause = false;
-    push({ role: 'user', text: shownText, files: files.length ? files : undefined, edited: opts.edited || undefined });
+    const turnId = push({ role: 'user', text: shownText, files: files.length ? files : undefined, edited: opts.edited || undefined });
     if (opts.note) push({ role: 'notice', text: opts.note });
     turnStart = messages.length;
     turnSentAt = Date.now();
@@ -1986,6 +2210,9 @@
     const restored = designNote;
     designNote = null;
     if (restored) cliText = `(Note from Wren: ${restored})\n\n${cliText}`;
+    const undid = undoNotes;
+    undoNotes = new Map();
+    if (undid.size) cliText = `(Note from Wren: since your last answer the user ${[...undid.values()].slice(0, 30).join('; ')}. Read those files again before you change them.)\n\n${cliText}`;
     // Illustrate: the size and picture rule go with every message.
     if (hasSkill('illustrate')) cliText = `${imageNote(config)}\n\n${cliText}`;
     // A form the user didn't answer (they wrote instead) stops waiting.
@@ -1995,6 +2222,9 @@
       memoryStarted.add(config.cwd);
       await invoke('memory_start', { path: config.cwd }).catch(() => {});
     }
+    await beginChanges(turnId);
+    // Stop was pressed (or the chat changed) while the snapshot was taken.
+    if (stopped || snapFor !== turnId) return;
     try {
       await invoke('send_message', {
         paneId,
@@ -2006,6 +2236,8 @@
     } catch (e) {
       folderMoved = moved;
       designNote ??= restored;
+      if (!undoNotes.size) undoNotes = undid;
+      workEnded(paneId);
       busy = false;
       endTurn();
       push({ role: 'error', text: String(e) });
@@ -2262,6 +2494,9 @@
 
   onMount(async () => {
     registerPane(phoneApi);
+    // An empty pane is a new chat.
+    ensureModels(config.provider, config.accountId);
+    if (!convId) useStartModel();
     const channel = new Channel<UiEvent>();
     channel.onmessage = handle;
     try {
@@ -2279,6 +2514,7 @@
   let nowTimer: ReturnType<typeof setInterval> | undefined;
 
   onDestroy(() => {
+    workEnded(paneId);
     unregisterPane(slot);
     clearInterval(nowTimer);
     clearInterval(tickTimer);
@@ -2289,7 +2525,7 @@
   });
 </script>
 
-<section class="pane" bind:this={paneEl} class:active class:busy class:short data-w={wcls} onpointerdown={onactivate} aria-label={`Conversation ${index + 1}`}>
+<section class="pane" bind:this={paneEl} class:background inert={background} class:active class:busy class:short data-w={wcls} onpointerdown={onactivate} aria-label={`Conversation ${index + 1}`}>
   <PaneHeader
     bind:config
     {installed}
@@ -2305,9 +2541,14 @@
     onaccount={changeAccount}
     ongithub={changeGithub}
     onpermission={changePermission}
-    onbrowser={() => (browserOpen = !browserOpen)}
+    onbrowser={() => {
+      if (!browserOpen) panelTab = 'preview';
+      browserOpen = !browserOpen;
+    }}
     onaibrowser={changeAiBrowser}
-    onnew={newConversation}
+    onnew={startNew}
+    changeCount={answersWithChanges.length}
+    onchanges={showChanges}
     onclose={requestClose}
     onrename={renameChat}
     onrefreshlimits={() => refreshLimits(config.accountId, config.provider)}
@@ -2315,17 +2556,6 @@
     oncopychat={copyChat}
     {onopenaccounts}
   />
-
-  {#if confirmClose}
-    <div class="banner limit" role="alertdialog" aria-label="Close this pane?">
-      <span>
-        {busy ? (paused ? 'This conversation is paused.' : waitingApproval ? 'This conversation is waiting for your approval.' : 'This conversation is still working.') : 'Wren is waiting to continue this conversation.'}
-        Stop it and close the pane? It stays in the sidebar.
-      </span>
-      <button class="ghost" onclick={stopAndClose}>Stop &amp; close</button>
-      <button class="ghost" onclick={() => (confirmClose = false)}>Cancel</button>
-    </div>
-  {/if}
 
   {#if missing}
     <p class="banner">
@@ -2602,6 +2832,8 @@
             <span class="vtext"><b>{m.text}</b><small title={m.detail}>{m.detail && config.cwd && m.detail.startsWith(config.cwd) ? m.detail.slice(config.cwd.length).replace(/^[\\/]/, '') : m.detail}</small></span>
             <button class="primary" onclick={() => m.detail && openVisual(m.detail)}>Open</button>
           </div>
+        {:else if m.role === 'changes' && m.changes}
+          <ChangeBlock changes={m.changes} locked={busy} onundo={(p, u) => undoChanges(m, p, u)} onask={(r) => askAbout(m, r)} onpanel={showChanges} />
         {:else if m.role === 'divider'}
           <div class="divider" role="separator" aria-label={m.text}><span>{m.text}</span></div>
         {:else if m.role === 'notice'}
@@ -2737,6 +2969,18 @@
           {/each}
         </div>
       {/if}
+      {#if refs.length}
+        <div class="refs" aria-label="Lines you ask about">
+          {#each refs as r, i (r.path + r.lines)}
+            <span class="ref" title={`${r.path}, lines ${r.lines}`}>
+              <span>{r.path.split('/').pop()} {r.lines}</span>
+              <button onclick={() => refs.splice(i, 1)} aria-label={`Remove ${r.path} ${r.lines}`} title="Remove">
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+              </button>
+            </span>
+          {/each}
+        </div>
+      {/if}
       <label class="sr" for={`${paneId}-input`}>Message</label>
       <textarea
         id={`${paneId}-input`}
@@ -2747,7 +2991,7 @@
         oninput={() => { slashOff = false; slashIdx = 0; }}
         aria-controls={slashList.length ? `${paneId}-slash` : undefined}
         onpaste={onPaste}
-        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : hasSkill('research') ? `Research question for ${providerLabel}` : hasSkill('study') ? `What do you want to learn? (${providerLabel})` : hasSkill('design') ? `What should ${providerLabel} design?` : hasSkill('illustrate') ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
+        placeholder={paused ? 'Paused. Messages you send now are queued until the task finishes.' : busy ? 'Working…' : refs.length ? 'What should change in these lines?' : hasSkill('research') ? `Research question for ${providerLabel}` : hasSkill('study') ? `What do you want to learn? (${providerLabel})` : hasSkill('design') ? `What should ${providerLabel} design?` : hasSkill('illustrate') ? `What should ${providerLabel} illustrate? Attach a paper, data or a style image` : `Message ${providerLabel}`}
         disabled={missing}
       ></textarea>
       <div class="tools">
@@ -2769,6 +3013,7 @@
           bind:effort={config.effort}
           disabled={busy || missing}
           onchange={changeModel}
+          onmanage={onmodels}
         />
         {#if busy}
           <button
@@ -2839,8 +3084,12 @@
       onpointerdown={dragDivider}
       onkeydown={nudgeDivider}
     ></div>
-    <div class="bpane" style:flex-basis={`${browserShare * 100}%`}>
-      <BrowserPanel bind:this={browser} {paneId} onclose={() => (browserOpen = false)} onrestore={(note) => (designNote = designNote ? `${designNote} Then: ${note}` : note)} />
+    <div class="bpane" class:cover={panelTab === 'changes' && wcls !== 'l'} style:flex-basis={`${browserShare * 100}%`}>
+      <BrowserPanel bind:this={browser} bind:tab={panelTab} changeCount={answersWithChanges.length} {paneId} onclose={() => (browserOpen = false)} onrestore={(note) => (designNote = designNote ? `${designNote} Then: ${note}` : note)}>
+        {#snippet changes()}
+          <ChangesPanel answers={answersWithChanges} locked={busy} onundo={undoChanges} onask={askAbout} />
+        {/snippet}
+      </BrowserPanel>
     </div>
   {/if}
   </div>
@@ -2866,6 +3115,7 @@
     border-radius: 12px;
     overflow: hidden;
   }
+  .pane.background { display: none; }
   .pane { transition: border-color 0.15s, box-shadow 0.15s; }
   .pane.active {
     border-color: color-mix(in srgb, var(--accent-fill) 60%, var(--border));
@@ -2874,9 +3124,16 @@
   .spacer { flex: 1; min-width: 4px; }
   .banner { margin: 0; padding: 8px 12px; background: var(--warn-bg); color: var(--text); font-size: 13px; }
   /* The chat, and the browser panel next to it when open. */
-  .body { flex: 1; min-height: 0; display: flex; }
+  .body { position: relative; flex: 1; min-height: 0; display: flex; }
   .chat { flex: 1 1 0; min-width: 240px; display: flex; flex-direction: column; min-height: 0; }
   .bpane { flex: 0 0 50%; min-width: 240px; display: flex; min-height: 0; border-left: 1px solid var(--border); }
+  /* The code changes need the room: in a narrow pane they cover the chat. */
+  .bpane.cover { position: absolute; inset: 0; z-index: 4; border-left: 0; background: var(--surface); }
+  .refs { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 4px 4px; }
+  .ref { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; height: 25px; padding: 0 4px 0 9px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); font-family: var(--mono); font-size: 11.5px; }
+  .ref span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ref button { display: grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; flex: none; }
+  .ref button:hover { background: color-mix(in srgb, var(--accent-fill) 30%, transparent); }
   .vsplit { flex: 0 0 6px; margin: 0 -3px; cursor: col-resize; z-index: 1; position: relative; }
   .vsplit:hover, .vsplit:focus-visible { background: color-mix(in oklab, var(--accent-fill) 40%, transparent); outline: none; }
   .pausebtn { color: var(--text); flex: none; }

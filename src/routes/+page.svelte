@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import Logo from '$lib/Logo.svelte';
   import AiGlyph from '$lib/AiGlyph.svelte';
   import Popover from '$lib/Popover.svelte';
@@ -10,6 +10,7 @@
   import SettingsDialog from '$lib/SettingsDialog.svelte';
   import UsageDialog from '$lib/UsageDialog.svelte';
   import Sidebar from '$lib/Sidebar.svelte';
+  import BackgroundTasks from '$lib/BackgroundTasks.svelte';
   import PhoneDialog from '$lib/PhoneDialog.svelte';
   import FeedbackDialog from '$lib/FeedbackDialog.svelte';
   import { openFeedback } from '$lib/feedback.svelte';
@@ -22,12 +23,17 @@
   import { installUpdate, snoozeUpdate, startUpdateChecks, updater, whatsNew } from '$lib/updater.svelte';
   import { renderMarkdown } from '$lib/markdown';
   import { outsideClose } from '$lib/outsideClose';
-  import { DEFAULT_CONFIG, normalizePermission, type PaneConfig, type Provider } from '$lib/types';
+  import { DEFAULT_CONFIG, normalizePermission, type PaneActions, type PaneConfig, type PaneWork, type Provider } from '$lib/types';
 
   // Everything Wren remembers lives in this computer's local app storage.
   const STORE = 'wren.state.v1';
-  // `order` maps each on-screen position to a pane slot (0-3), so a pane keeps
-  // its live session and settings when another pane is closed and it moves over.
+  // `order` maps each on-screen position to a pane slot, so a pane keeps its
+  // live session and settings when another pane is closed and it moves over.
+  // At most 4 slots are on screen. The rest is for tasks whose pane was closed
+  // while they worked: their Pane component stays alive, hidden (`background`).
+  /** Same number as MAX_PANES in src-tauri/src/sessions.rs. */
+  const SLOTS = 12;
+  const MAX_BACKGROUND = SLOTS - 4;
   type Saved = { layout: number; theme: Theme; configs: PaneConfig[]; sidebar: boolean; sidebarWidth: number; order: number[] };
   // Sidebar width: drag its edge between these; double-click resets it.
   const SIDE_DEFAULT = 264;
@@ -38,7 +44,7 @@
   /** The panes always keep at least this much room. */
   const PANES_MIN = 360;
   const isOrder = (o: unknown): o is number[] =>
-    Array.isArray(o) && o.length === 4 && [0, 1, 2, 3].every((n) => o.includes(n));
+    Array.isArray(o) && o.length === SLOTS && Array.from({ length: SLOTS }, (_, n) => n).every((n) => o.includes(n));
 
   function load(): Saved {
     const fallback: Saved = {
@@ -46,15 +52,18 @@
       theme: 'system',
       sidebar: true,
       sidebarWidth: SIDE_DEFAULT,
-      order: [0, 1, 2, 3],
-      configs: Array.from({ length: 4 }, () => ({ ...DEFAULT_CONFIG })),
+      order: Array.from({ length: SLOTS }, (_, n) => n),
+      configs: Array.from({ length: SLOTS }, () => ({ ...DEFAULT_CONFIG })),
     };
     try {
       const s = JSON.parse(localStorage.getItem(STORE) ?? 'null');
-      if (s && Array.isArray(s.configs) && s.configs.length === 4) {
+      if (s && Array.isArray(s.configs) && s.configs.length >= 4) {
         // older saves may have no account: one is picked once accounts load
         s.configs = s.configs.map((c: PaneConfig) => ({ ...DEFAULT_CONFIG, ...c, permission: normalizePermission(c.permission), accountId: c.accountId ?? '' }));
-        if (!isOrder(s.order)) s.order = [0, 1, 2, 3];
+        // Saves from before 0.4.0 had 4 slots.
+        while (s.configs.length < SLOTS) s.configs.push({ ...DEFAULT_CONFIG, accountId: '' });
+        if (Array.isArray(s.order)) for (let n = 4; n < SLOTS; n++) if (!s.order.includes(n)) s.order.push(n);
+        if (!isOrder(s.order)) s.order = Array.from({ length: SLOTS }, (_, n) => n);
         if (typeof s.sidebarWidth !== 'number' || !Number.isFinite(s.sidebarWidth)) s.sidebarWidth = SIDE_DEFAULT;
         return { ...fallback, ...s };
       }
@@ -78,6 +87,7 @@
   let accountsDlg = $state<AccountsDialog>();
   let showPrivacy = $state(false);
   let showSettings = $state(false);
+  let settingsTab = $state('general');
   let showUsage = $state(false);
   let showPhone = $state(false);
   let sidebar = $state(saved.sidebar);
@@ -85,9 +95,12 @@
   // Pane components by slot (to open a saved conversation in the active one).
   let panes = $state<(Pane | undefined)[]>([]);
   // Which saved conversation each slot is showing.
-  let paneConv = $state<(string | null)[]>([null, null, null, null]);
-  // Which slots are working / paused (for "Pause all").
-  let work = $state([0, 1, 2, 3].map(() => ({ busy: false, paused: false })));
+  let paneConv = $state<(string | null)[]>(Array.from({ length: SLOTS }, () => null));
+  const idle = (): PaneWork => ({ busy: false, paused: false, waiting: false, needs: null, ask: null, provider: 'claude', title: '', since: 0, now: '', failed: false });
+  // What each slot is doing (for "Pause all", the background list and the sidebar).
+  let work = $state<PaneWork[]>(Array.from({ length: SLOTS }, idle));
+  /** Slots whose task goes on (or finished) without a pane, oldest first. Never in `visible`. */
+  let background = $state<number[]>([]);
 
   $effect(() => {
     applyTheme(theme);
@@ -104,6 +117,8 @@
   });
 
   const visible = $derived(order.slice(0, layout));
+  /** Every live pane; the hidden ones last, so moving one keeps its component. */
+  const mounted = $derived([...visible, ...background]);
   const activeSlot = $derived(visible[activePane] ?? visible[0]);
 
   const busySlots = $derived(visible.filter((s) => work[s].busy));
@@ -178,15 +193,179 @@
   }
 
   /** × on a pane: remove it; the panes after it move over (2 columns → 1 pane, etc.). */
-  function closePane(pos: number) {
-    if (layout <= 1) return;
-    const slot = order[pos];
-    paneConv[slot] = null;
-    // The closed slot goes to the back, so it's the one a bigger layout brings back.
-    order = [...order.slice(0, pos), ...order.slice(pos + 1), slot];
+  function closePane(slot: number, working: boolean) {
+    if (background.includes(slot)) return dismiss(slot); // from a phone
+    const pos = visible.indexOf(slot);
+    if (layout <= 1 || pos < 0) return;
+    if (working && !hide(slot)) return;
+    if (!working) forget(slot);
+    const rest = visible.filter((s) => s !== slot);
+    // The closed slot is the one a bigger layout brings back.
+    arrange(rest, working ? undefined : slot);
     if (activePane > pos) activePane -= 1;
-    layout -= 1;
+    if (working) toast(slot, 'running');
   }
+
+  // ---- tasks that go on after their pane was closed ----
+
+  const working = (s: number) => work[s].busy || work[s].waiting;
+
+  /** Put these slots on screen; `next` = the first one a bigger layout shows. */
+  function arrange(shown: number[], next?: number) {
+    const free = order.filter((s) => !shown.includes(s) && !background.includes(s) && s !== next);
+    order = [...shown, ...(next === undefined ? [] : [next]), ...free, ...background];
+    layout = shown.length;
+  }
+  function forget(slot: number) {
+    paneConv[slot] = null;
+    work[slot] = idle();
+  }
+
+  /** Move a working slot to the background. False: there's no room (8 tasks run already). */
+  function hide(slot: number): boolean {
+    if (background.length >= MAX_BACKGROUND) {
+      // The oldest finished one makes room; its chat is in the sidebar.
+      const old = background.find((s) => !working(s));
+      if (old === undefined) {
+        toast(null, 'full');
+        return false;
+      }
+      dismiss(old);
+    }
+    background = [...background, slot];
+    return true;
+  }
+
+  /** Remove a finished task from the list (its chat stays in the sidebar). */
+  function dismiss(slot: number) {
+    background = background.filter((s) => s !== slot);
+    forget(slot);
+    arrange(visible);
+    toasts = toasts.filter((t) => t.slot !== slot);
+  }
+
+  /** Show a background task in a pane again: next to the others, or (4 are open) in place of the active one. */
+  function reopen(slot: number) {
+    toasts = toasts.filter((t) => t.slot !== slot);
+    if (!background.includes(slot)) {
+      if (visible.includes(slot)) activePane = visible.indexOf(slot);
+      return;
+    }
+    background = background.filter((s) => s !== slot);
+    if (layout < 4) {
+      arrange([...visible, slot]);
+      activePane = layout - 1;
+      return;
+    }
+    const old = activeSlot;
+    const shown = visible.map((s) => (s === old ? slot : s));
+    if (working(old)) {
+      background = [...background, old];
+      toast(old, 'running');
+    } else forget(old);
+    arrange(shown);
+  }
+
+  /** A pane works and another chat should be shown there: its task goes to the background, a fresh pane takes the place. */
+  async function leave(slot: number): Promise<PaneActions | null> {
+    const shown = visible;
+    if (!shown.includes(slot) || !hide(slot)) return null;
+    const free = order.find((s) => !shown.includes(s) && !background.includes(s))!;
+    configs[free] = $state.snapshot(configs[slot]) as PaneConfig;
+    forget(free);
+    arrange(shown.map((s) => (s === slot ? free : s)));
+    toast(slot, 'running');
+    await tick();
+    await panes[free]?.whenOpened();
+    return panes[free] ?? null;
+  }
+
+  /** The 1-4 panes switch: panes that work go on in the background. */
+  function setLayout(n: number) {
+    if (n < layout) {
+      const drop = visible.slice(n);
+      for (const s of drop) {
+        if (!working(s)) forget(s);
+        else if (hide(s)) toast(s, 'running');
+        else return; // no room: keep the panes as they are
+        arrange(visible.filter((x) => x !== s), working(s) ? undefined : s);
+      }
+      return;
+    }
+    const free = order.filter((s) => !visible.includes(s) && !background.includes(s)).slice(0, n - layout);
+    arrange([...visible, ...free]);
+  }
+
+  /** The sidebar: a chat that is open (or runs in the background) is shown, not loaded a second time. */
+  function openChat(id: string) {
+    const slot = mounted.find((s) => paneConv[s] === id);
+    if (slot !== undefined) reopen(slot);
+    else panes[activeSlot]?.openConversation(id);
+  }
+
+  /** A deleted chat's background task stops first. */
+  async function beforeDelete(id: string) {
+    const slot = background.find((s) => paneConv[s] === id);
+    if (slot === undefined) return;
+    await panes[slot]?.discard();
+    dismiss(slot);
+  }
+
+  async function stopTask(slot: number) {
+    await panes[slot]?.stopTask();
+    if (!background.includes(slot)) return;
+    const title = work[slot].title;
+    dismiss(slot);
+    toast(null, 'stopped', title);
+  }
+
+  const folderOf = (s: number) => configs[s].cwd.split(/[\\/]/).filter(Boolean).pop() ?? '';
+  const tasks = $derived(background.map((slot) => ({ ...work[slot], slot, folder: folderOf(slot) })));
+  const sideTasks = $derived.by(() => {
+    const out: Record<string, { state: 'running' | 'paused' | 'needs' | 'done' | 'failed'; since: number }> = {};
+    for (const s of mounted) {
+      const id = paneConv[s];
+      if (!id) continue;
+      const w = work[s];
+      const on = w.busy || w.waiting;
+      if (!on && !background.includes(s)) continue;
+      out[id] = { state: w.needs ? 'needs' : w.paused || w.waiting ? 'paused' : on ? 'running' : w.failed ? 'failed' : 'done', since: w.since };
+    }
+    return out;
+  });
+
+  // Small messages about background tasks.
+  type Toast = { id: number; slot: number | null; kind: 'running' | 'needs' | 'done' | 'failed' | 'stopped' | 'full'; title: string };
+  let toasts = $state<Toast[]>([]);
+  let toastId = 0;
+  const TOAST: Record<Toast['kind'], string> = { running: 'Still running', needs: 'Needs you', done: 'Finished', failed: 'Stopped with an error', stopped: 'Stopped', full: '8 tasks already run in the background' };
+  function toast(slot: number | null, kind: Toast['kind'], title = slot === null ? 'Stop or reopen one of them first.' : work[slot].title) {
+    const id = ++toastId;
+    toasts = [...toasts.filter((t) => slot === null || t.slot !== slot), { id, slot, kind, title }].slice(-3);
+    setTimeout(() => (toasts = toasts.filter((t) => t.id !== id)), 9000);
+  }
+  // Tell when a background task needs you or ends.
+  const seen = new Map<number, string>();
+  $effect(() => {
+    for (const s of [...seen.keys()]) if (!background.includes(s)) seen.delete(s);
+    for (const t of tasks) {
+      const now = t.needs ? 'needs' : t.busy || t.waiting ? 'running' : t.failed ? 'failed' : 'done';
+      const before = seen.get(t.slot);
+      seen.set(t.slot, now);
+      if (before && before !== now && now !== 'running') untrack(() => toast(t.slot, now as Toast['kind']));
+    }
+  });
+
+  // ---- quitting while tasks run ----
+  const runningCount = $derived(mounted.filter((s) => work[s].busy).length);
+  $effect(() => {
+    invoke('set_running', { count: runningCount }).catch(() => {});
+  });
+  let quitDlg: HTMLDialogElement | undefined = $state();
+  onMount(() => {
+    const off = listen('wren://quit', () => !quitDlg?.open && quitDlg?.showModal());
+    return () => void off.then((f) => f());
+  });
 
   // A pane without an account (or whose account was removed) uses another
   // account of that AI, or none until one is added in Accounts.
@@ -226,16 +405,17 @@
         history: $state.snapshot(history.list).slice(0, 100),
       }),
       position: (slot) => {
-        const pos = visible.indexOf(slot);
-        return pos;
+        return mounted.indexOf(slot);
       },
-      visible: () => [...visible],
+      visible: () => [...mounted],
+      room: () => layout < 4,
       addPane: async () => {
         if (layout >= 4) throw new Error('All 4 panes are in use on the computer. Close one first.');
-        const slot = order[layout];
+        const slot = order.find((s) => !visible.includes(s) && !background.includes(s));
+        if (slot === undefined) throw new Error('Too many tasks run on the computer. Stop one first.');
         configs[slot] = { ...DEFAULT_CONFIG, cwd: defaultFolder, accountId: bestAccountId(DEFAULT_CONFIG.provider) };
-        paneConv[slot] = null;
-        layout += 1;
+        forget(slot);
+        arrange([...visible, slot]);
         activePane = layout - 1;
         await tick();
         return slot;
@@ -249,7 +429,7 @@
     void JSON.stringify(accounts.list);
     void history.list.length;
     void history.list[0]?.updatedAt;
-    void visible.length;
+    void mounted.length;
     void JSON.stringify(installed);
     scheduleApp();
   });
@@ -310,7 +490,7 @@
 
     <div class="seg" role="group" aria-label="Number of conversations">
       {#each [1, 2, 3, 4] as n}
-        <button class:on={layout === n} aria-pressed={layout === n} onclick={() => (layout = n)} title={`${n} conversation${n > 1 ? 's' : ''}`}>
+        <button class:on={layout === n} aria-pressed={layout === n} onclick={() => setLayout(n)} title={`${n} conversation${n > 1 ? 's' : ''}`}>
           <svg width="22" height="16" viewBox="0 0 22 16" aria-hidden="true">
             {#if n === 1}<rect x="1" y="1" width="20" height="14" rx="2" />
             {:else if n === 2}<rect x="1" y="1" width="9" height="14" rx="2" /><rect x="12" y="1" width="9" height="14" rx="2" />
@@ -332,6 +512,10 @@
           Pause all
         {/if}
       </button>
+    {/if}
+
+    {#if tasks.length}
+      <BackgroundTasks {tasks} onopen={reopen} onstop={stopTask} ondismiss={dismiss} onanswer={(slot, id, allow) => panes[slot]?.answerAsk(id, allow)} />
     {/if}
 
     <span class="spacer"></span>
@@ -403,7 +587,9 @@
       width={shownWidth}
       activeConvId={paneConv[activeSlot]}
       openConvIds={visible.map((s) => paneConv[s])}
-      onopen={(id) => panes[activeSlot]?.openConversation(id)}
+      tasks={sideTasks}
+      ondelete={beforeDelete}
+      onopen={openChat}
       onnew={() => panes[activeSlot]?.startNew()}
       onnewin={(cwd) => panes[activeSlot]?.startNewIn(cwd)}
     />
@@ -431,21 +617,25 @@
   {/if}
   <main class="grid" data-layout={layout}>
     {#if ready}
-    {#each visible as slot, i (slot)}
+    {#each mounted as slot, i (slot)}
+      {@const hidden = i >= layout}
       <Pane
         paneId={`pane-${slot + 1}`}
         index={i}
         bind:this={panes[slot]}
         bind:config={configs[slot]}
         {installed}
+        background={hidden}
         active={layout > 1 && activePane === i}
         {defaultFolder}
         closable={layout > 1}
-        onactivate={() => (activePane = i)}
+        onactivate={() => reopen(slot)}
         onopenaccounts={(p) => { if (p) accountsTab = p; showAccounts = true; }}
         onconv={(id) => (paneConv[slot] = id)}
-        onclose={() => closePane(i)}
-        onwork={(busy, paused) => (work[slot] = { busy, paused })}
+        onclose={(on) => closePane(slot, on)}
+        onleave={() => leave(slot)}
+        onmodels={() => { settingsTab = 'models'; showSettings = true; }}
+        onwork={(w) => (work[slot] = w)}
       />
     {/each}
     {/if}
@@ -454,7 +644,7 @@
 </div>
 
 <PrivacyDialog bind:open={showPrivacy} {installed} />
-<SettingsDialog bind:open={showSettings} {installed} onopenprivacy={() => (showPrivacy = true)} />
+<SettingsDialog bind:open={showSettings} bind:tab={settingsTab} {installed} onopenprivacy={() => (showPrivacy = true)} />
 <UsageDialog
   bind:open={showUsage}
   onopenaccounts={() => (showAccounts = true)}
@@ -464,6 +654,29 @@
 <AccountsDialog bind:this={accountsDlg} bind:open={showAccounts} bind:tab={accountsTab} {installed} />
 <PhoneDialog bind:open={showPhone} />
 <FeedbackDialog />
+
+{#if toasts.length}
+  <div class="toasts" role="status">
+    {#each toasts as t (t.id)}
+      <div class="toast">
+        {#if t.kind === 'running'}<i class="wspin" aria-hidden="true"></i>{:else}<i class="tpip {t.kind}" aria-hidden="true"></i>{/if}
+        <span class="tt"><b>{TOAST[t.kind]}</b><small title={t.title}>{t.title}</small></span>
+        {#if t.slot !== null}<button class="pm-btn" onclick={() => reopen(t.slot!)}>{t.kind === 'running' ? 'Reopen' : 'Open'}</button>{/if}
+        {#if t.kind === 'running'}<button class="pm-btn tred" onclick={() => stopTask(t.slot!)}>Stop</button>{/if}
+        <button class="w-icon sm" onclick={() => (toasts = toasts.filter((x) => x.id !== t.id))} aria-label="Close this message"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg></button>
+      </div>
+    {/each}
+  </div>
+{/if}
+
+<dialog class="upd" bind:this={quitDlg} aria-labelledby="quit-title" use:outsideClose>
+  <h2 id="quit-title">{runningCount === 1 ? 'A task is' : `${runningCount} tasks are`} still running</h2>
+  <p>Quitting Wren stops {runningCount === 1 ? 'it' : 'them'}. The {runningCount === 1 ? 'chat stays' : 'chats stay'} in the sidebar, and you can continue there later.</p>
+  <div class="row">
+    <button class="primary" onclick={() => quitDlg?.close()}>Keep Wren open</button>
+    <button class="ghost" onclick={() => invoke('quit_wren')}>Quit anyway</button>
+  </div>
+</dialog>
 
 <dialog class="upd" bind:this={askDlg} aria-labelledby="ask-title" oncancel={(e) => e.preventDefault()}>
   {#if ask}
@@ -576,6 +789,17 @@
   }
   .pauseall:hover { background: var(--surface-2); }
   .pauseall.on { color: var(--accent); border-color: transparent; background: var(--accent-soft); }
+  .toasts { position: fixed; left: 10px; bottom: 10px; z-index: 40; display: grid; gap: 8px; width: min(370px, calc(100vw - 20px)); }
+  .toast { display: flex; align-items: center; gap: 9px; padding: 9px 8px 9px 13px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); box-shadow: 0 14px 36px rgb(0 0 0 / 0.2); font-size: 13px; }
+  .tt { flex: 1; min-width: 0; line-height: 1.35; }
+  .tt b, .tt small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tt b { font-weight: 600; }
+  .tt small { color: var(--muted); font-size: 12.5px; }
+  .tred { color: var(--danger); }
+  .tpip { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+  .tpip.needs, .tpip.full { background: var(--status-warning); }
+  .tpip.done { background: var(--ok); }
+  .tpip.failed { background: var(--danger); }
   .live { position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 2px var(--bg); }
   .update {
     display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; flex: none;

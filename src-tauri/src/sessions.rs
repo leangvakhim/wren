@@ -1,4 +1,5 @@
-//! Up to 4 conversation panes, each backed by one official CLI process.
+//! Conversation panes, each backed by one official CLI process: up to 4 on
+//! screen, plus tasks that keep running after their pane was closed.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -17,7 +18,8 @@ use crate::attachments::Outgoing;
 use crate::link::{new_link, reply, reply_answers, reply_switched, Answers, Decision, Link};
 use crate::providers::{codex_history_items, codex_thread_request, HistoryTurn, Parser, Permission, Provider, Skills};
 
-pub const MAX_PANES: usize = 4;
+/// 4 on screen + 8 in the background (SLOTS in +page.svelte).
+pub const MAX_PANES: usize = 12;
 const MAX_STDERR_LINES: usize = 200;
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -1578,11 +1580,11 @@ done
             wait_for(&events, "turn_done", 5);
             assert!(events.lock().unwrap().iter().any(|s| s.contains("--resume saved-9")));
 
-            // A 5th pane is refused.
-            for i in 2..=4 {
+            // One pane more than the limit is refused.
+            for i in 2..=MAX_PANES {
                 m.open(format!("p{i}"), cfg(Provider::Claude), Ok(vec![]), channel.clone()).unwrap();
             }
-            assert!(m.open("p5".into(), cfg(Provider::Claude), Ok(vec![]), channel.clone()).is_err());
+            assert!(m.open("one-more".into(), cfg(Provider::Claude), Ok(vec![]), channel.clone()).is_err());
             // An account that can't be used (e.g. inactive Antigravity) refuses to send.
             m.update("p3", cfg(Provider::Claude), Err("not signed in".into())).unwrap();
             assert_eq!(m.send("p3", "x".into(), vec![]), Err("not signed in".to_string()));

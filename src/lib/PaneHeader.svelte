@@ -23,6 +23,8 @@
     hasChat,
     browserOpen,
     closable,
+    changeCount = 0,
+    onchanges,
     onprovider,
     onaccount,
     ongithub,
@@ -47,6 +49,10 @@
     hasChat: boolean;
     browserOpen: boolean;
     closable: boolean;
+    /** Answers in this chat that changed code. */
+    changeCount?: number;
+    /** Shows the code changes in the side panel. */
+    onchanges: () => void;
     onprovider: () => void;
     onaccount: () => void;
     ongithub: () => void;
@@ -235,7 +241,7 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
     </button>
     {#if closable}
-      <button class="ib" onclick={onclose} aria-label="Close this pane" title="Close this pane (the conversation stays in the sidebar)">
+      <button class="ib" onclick={onclose} aria-label="Close this pane" title={busy ? 'Close this pane (the task keeps running)' : 'Close this pane (the conversation stays in the sidebar)'}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
       </button>
     {/if}
@@ -252,6 +258,10 @@
     <span class="pm-t"><span>Browser panel</span><small class="wrap">Web pages and your designs next to this chat</small></span>
     <button class="pm-btn" onclick={() => { browserMenu = false; moreOpen = false; onbrowser(); }}>{browserOpen ? 'Close' : 'Open'}</button>
   </div>
+  <button class="pm-item" role="menuitem" onclick={() => { browserMenu = false; moreOpen = false; onchanges(); }}>
+    <span class="pm-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM9 10h6M12 13V7M9 17h6" /></svg></span>
+    <span class="pm-t"><span>Code changes</span><small class="wrap">{changeCount ? 'Every line this chat changed, with undo' : 'Nothing changed in this chat yet'}</small></span>
+  </button>
   <div class="pm-row" class:off={agy}>
     <span class="pm-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 7 17 2.5-7.5L21 11z" /></svg></span>
     <span class="pm-t">

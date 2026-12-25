@@ -2,6 +2,7 @@
   import FolderIcon from './FolderIcon.svelte';
   import FolderIconPicker from './FolderIconPicker.svelte';
   import { deleteConversation, history, renameConversation } from './history.svelte';
+  import { fmtClock } from './chatView';
   import { PROVIDERS, type ConversationMeta } from './types';
 
   let {
@@ -10,6 +11,8 @@
     onopen,
     onnew,
     onnewin,
+    tasks = {},
+    ondelete,
     width = 264,
   }: {
     /** Conversation shown in the active pane. */
@@ -20,6 +23,10 @@
     onnew: () => void;
     /** "+" on a folder: a new conversation in that folder (active pane). */
     onnewin?: (cwd: string) => void;
+    /** Chats whose task runs (or finished without a pane), by conversation id. */
+    tasks?: Record<string, { state: 'running' | 'paused' | 'needs' | 'done' | 'failed'; since: number }>;
+    /** Before a chat is deleted: its task has to stop. */
+    ondelete?: (id: string) => Promise<void>;
     /** Width in px (dragged by the handle on its edge). */
     width?: number;
   } = $props();
@@ -54,6 +61,16 @@
       name: cwd.split(/[\\/]/).filter(Boolean).pop() || cwd,
       items: items.sort((a, b) => b.updatedAt - a.updatedAt),
     }));
+  });
+
+  // The running clocks tick only while something runs.
+  let now = $state(Date.now());
+  const ticking = $derived(Object.values(tasks).some((t) => t.state === 'running'));
+  $effect(() => {
+    if (!ticking) return;
+    now = Date.now();
+    const t = setInterval(() => (now = Date.now()), 1000);
+    return () => clearInterval(t);
   });
 
   function ago(t: number) {
@@ -129,6 +146,7 @@
           <ul class="convs">
             {#each g.items as c (c.id)}
               {@const pane = openConvIds.indexOf(c.id)}
+              {@const task = tasks[c.id]}
               <li class="conv" class:active={c.id === activeConvId} class:confirming={confirmDelete === c.id}>
                 {#if renaming === c.id}
                   <label class="sr" for={`ren-${c.id}`}>Conversation title</label>
@@ -142,15 +160,25 @@
                     onblur={() => saveRename(c.id)}
                   />
                 {:else if confirmDelete === c.id}
-                  <span class="confirm">Delete this chat?</span>
-                  <button class="mini danger" onclick={async () => { await deleteConversation(c.id); confirmDelete = null; }}>Delete</button>
+                  <span class="confirm">{task && task.state !== 'done' && task.state !== 'failed' ? 'Still running. Stop and delete?' : 'Delete this chat?'}</span>
+                  <button class="mini danger" onclick={async () => { await ondelete?.(c.id); await deleteConversation(c.id); confirmDelete = null; }}>Delete</button>
                   <button class="mini" onclick={() => (confirmDelete = null)}>Keep</button>
                 {:else}
                   <button class="open" onclick={() => onopen(c.id)} title={`${c.title || 'Untitled'}\n${PROVIDERS[c.provider]?.label ?? c.provider} · ${ago(c.updatedAt)}`}>
                     <span class="dot {c.provider}" aria-hidden="true"></span>
                     <span class="sr">{PROVIDERS[c.provider]?.label ?? c.provider}:</span>
                     <span class="ctitle">{c.title || 'Untitled'}</span>
-                    {#if pane >= 0}
+                    {#if task?.state === 'needs'}
+                      <span class="tk need"><i class="pip" aria-hidden="true"></i>Needs you</span>
+                    {:else if task?.state === 'running'}
+                      <span class="tk"><i class="wspin" aria-hidden="true"></i><span class="sr">Running</span>{fmtClock(now - task.since)}</span>
+                    {:else if task?.state === 'paused'}
+                      <span class="tk">Paused</span>
+                    {:else if task?.state === 'done'}
+                      <span class="tk ok"><i class="pip" aria-hidden="true"></i>Done</span>
+                    {:else if task?.state === 'failed'}
+                      <span class="tk bad"><i class="pip" aria-hidden="true"></i>Stopped</span>
+                    {:else if pane >= 0}
                       <span class="inp" title={`Open in pane ${pane + 1}`}>P{pane + 1}</span>
                     {:else}
                       <span class="meta">{ago(c.updatedAt)}</span>
@@ -233,9 +261,16 @@
   .conv.active .ctitle { font-weight: 550; }
   .meta { flex: none; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
   .inp { flex: none; font-size: 10.5px; font-weight: 650; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+  .tk { flex: none; display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tk.need { color: var(--warn-text); }
+  .tk.ok { color: var(--ok); }
+  .tk.bad { color: var(--danger); }
+  .pip { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .tk.need .pip { background: var(--status-warning); }
+  .wspin { width: 10px; height: 10px; }
   .actions { display: none; gap: 0; }
   .conv:hover .actions, .conv:focus-within .actions { display: flex; }
-  .conv:hover .meta, .conv:focus-within .meta { display: none; }
+  .conv:hover .meta, .conv:focus-within .meta, .conv:hover .tk, .conv:focus-within .tk { display: none; }
   .icon { display: grid; place-items: center; width: 24px; height: 24px; border: 0; background: transparent; padding: 0; border-radius: 6px; cursor: pointer; color: var(--muted); }
   .icon:hover { color: var(--text); background: var(--border); }
   .confirm { font-size: 12px; padding: 0 8px 0 24px; flex: 1; color: var(--danger); }

@@ -1,6 +1,7 @@
 mod accounts;
 mod attachments;
 mod browser;
+mod changes;
 mod designs;
 mod events;
 mod feedback;
@@ -846,6 +847,60 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
+// ---------------- quitting while tasks run ----------------
+
+/// How many tasks run right now (told by the window). With any, closing the
+/// window or ⌘Q asks first.
+#[derive(Default)]
+struct Running(std::sync::atomic::AtomicUsize);
+
+#[tauri::command]
+fn set_running(state: State<'_, Running>, count: usize) {
+    state.0.store(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// "Quit anyway".
+#[tauri::command]
+fn quit_wren(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+/// True = tasks run: the window shows the question.
+fn asks_before_quit(app: &tauri::AppHandle) -> bool {
+    let busy = app.state::<Running>().0.load(std::sync::atomic::Ordering::Relaxed) > 0;
+    busy && tauri::Emitter::emit(app, "wren://quit", ()).is_ok()
+}
+
+// ---------------- what each answer changed ----------------
+
+/// The project folder before a message is sent (None: it can't be tracked).
+#[tauri::command]
+async fn changes_begin(app: tauri::AppHandle, cwd: String) -> Result<Option<changes::Snap>, String> {
+    blocking(move || Ok(app.state::<changes::Snapshots>().take(&cwd))).await
+}
+
+/// Everything that changed since `changes_begin`.
+#[tauri::command]
+async fn changes_end(app: tauri::AppHandle, root: String, tree: String) -> Result<changes::ChangeSet, String> {
+    blocking(move || {
+        let snap = changes::Snap { root, tree };
+        app.state::<changes::Snapshots>().since(&snap).ok_or_else(|| "git couldn't compare the folder.".to_string())
+    })
+    .await
+}
+
+/// Undo (or redo) changed lines; returns the files that couldn't.
+#[tauri::command]
+async fn changes_apply(root: String, files: Vec<changes::FileChange>, undo: bool) -> Result<Vec<changes::Failed>, String> {
+    blocking(move || Ok(changes::apply(&root, &files, undo))).await
+}
+
+/// Open a file of the project in your code editor, at a line.
+#[tauri::command]
+async fn open_in_editor(root: String, path: String, line: u32, editor: String) -> Result<(), String> {
+    blocking(move || changes::open_in_editor(&root, &path, line, &editor)).await
+}
+
 #[tauri::command]
 async fn project_list(root: String, path: String) -> Result<project::Listing, String> {
     blocking(move || project::list(&root, &path)).await
@@ -955,7 +1010,7 @@ fn remote_push(remote: State<'_, remote::Remote>, kind: String, title: String, b
     remote.push(&kind, &title, &body, &tag)
 }
 
-/// macOS menu bar: Help → Send Feedback… (Windows and Linux windows have no
+/// macOS menu bar: Quit asks first while tasks run, and Help → Send Feedback… (Windows and Linux windows have no
 /// menu bar; the top bar's Feedback button is there).
 #[cfg(target_os = "macos")]
 fn add_feedback_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
@@ -965,10 +1020,19 @@ fn add_feedback_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(MenuItemKind::Submenu(help)) = menu.get(HELP_SUBMENU_ID) {
         help.append(&MenuItem::with_id(app, "send-feedback", "Send Feedback…", true, None::<&str>)?)?;
     }
+    // The system's own Quit can't be stopped: use one that asks.
+    if let Some(MenuItemKind::Submenu(wren)) = menu.items()?.into_iter().next()
+        && let Some(last) = wren.items()?.len().checked_sub(1)
+    {
+        wren.remove_at(last)?;
+        wren.append(&MenuItem::with_id(app, "quit", "Quit Wren", true, Some("Cmd+Q"))?)?;
+    }
     app.set_menu(menu)?;
     app.on_menu_event(|app, event| {
         if event.id() == "send-feedback" {
             let _ = app.emit_to("main", "wren://feedback", ());
+        } else if event.id() == "quit" && !asks_before_quit(app) {
+            app.exit(0);
         }
     });
     Ok(())
@@ -981,6 +1045,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .manage(Manager::default())
+        .manage(Running::default())
         .manage(LoginManager::default())
         .manage(browser::Panels::default())
         .manage(browser::Visuals::default())
@@ -995,6 +1060,7 @@ pub fn run() {
             app.manage(AccountStore::load(&data));
             app.manage(GithubStore::load(&data));
             app.manage(History::load(&data));
+            app.manage(changes::Snapshots::new(&data));
             app.manage(remote::Remote::new(data.clone(), Some(std::sync::Arc::new(attachments::Store::new(&data)))));
             let store = attachments::Store::new(&data);
             app.state::<Manager>().set_attach_dir(store.dir().to_string_lossy().to_string());
@@ -1102,6 +1168,12 @@ pub fn run() {
             remote_push,
             feedback_info,
             send_feedback,
+            set_running,
+            quit_wren,
+            changes_begin,
+            changes_end,
+            changes_apply,
+            open_in_editor,
             project_list,
             project_read,
             project_changes,
@@ -1113,6 +1185,11 @@ pub fn run() {
         .expect("error while building Wren");
 
     app.run(|handle, event| {
+        if let RunEvent::WindowEvent { event: tauri::WindowEvent::CloseRequested { api, .. }, .. } = &event
+            && asks_before_quit(handle)
+        {
+            api.prevent_close();
+        }
         if let RunEvent::Exit = event {
             handle.state::<Manager>().kill_all();
             handle.state::<LoginManager>().cancel_all();

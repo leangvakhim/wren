@@ -9,13 +9,15 @@ Read this index, then open ONLY the files whose row matches the task. Don't read
 | `decisions.md` | Framework, name/logo, secrets, privacy defaults, vendor policy, the user decisions of 2026-11-23 |
 | `decisions-accounts-phases.md` | Many accounts per AI and how each CLI isolates one, Phase 2 choices, the phases |
 | `core.md` | Sessions, CLI flags + parsers (`providers.rs`), commands, CSP/security, history, pricing |
-| `models.md` | Model lists per CLI (`models.rs`), model/effort flags, full model names |
+| `models.md` | Model lists per CLI (`models.rs`), model/effort flags, full model names, your own models + the default for new chats |
 | `accounts.md` | AI accounts, profiles, sign-in PTY, GitHub accounts |
 | `limits.md` | Limit handling (switch/wait), usage records, Usage window, limit row layout |
 | `plan-limits.md` | Plan limits per account (`limits.rs`), meters + warnings, the Claude plan-limits investigation |
 | `study-research.md` | Study / Deep research modes |
 | `turns-approvals.md` | Stuck turns, Manual / Auto / Plan / Full approvals per CLI, `link.rs` |
 | `turns-forms-switching.md` | Question forms, switching AI/account, folder change |
+| `background-tasks.md` | Tasks that keep running after their pane is closed, slots, quit guard |
+| `code-changes.md` | The block with changed lines, snapshots, undo, Changes tab, open in editor |
 | `turns-background.md` | Permission change mid-task, Codex private chats, background turns |
 | `turns-pause-edit.md` | Pause / Resume, copy + edit/rewind of messages |
 | `chat-steps-attachments.md` | Step groups, image + file attachments, close pane |

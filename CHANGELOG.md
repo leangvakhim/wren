@@ -23,6 +23,47 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.4.0
+
+**Your own models, tasks that keep running, and every code change in view.** Add
+a new model once and use it everywhere, close a pane without stopping its task,
+and see (and undo) the exact lines each answer changed.
+
+### New
+- **Add a model by its id**: model menu → Add a model, for example
+  `claude-opus-5-6`. Wren reads the name, copies the effort levels from the
+  older version (you can change them) and keeps the model for every chat. It
+  takes the place of the older version, and chats that used that one continue
+  with the new one. Add as many as you like.
+- **Use for new chats**: choose the model and effort every new chat starts
+  with, for each AI. You don't have to pick it again in each chat.
+- **Settings → Models**: edit, sort and remove your models. Removing one brings
+  the older version back.
+- **Tasks keep running when you close their pane**: the × no longer stops the
+  task. The sidebar shows its time, and a button in the top bar lists all
+  background tasks with Reopen, Stop, and Allow / Deny when one needs your
+  approval. The same happens when you open another chat, start a new one or
+  show fewer panes while a task runs. Up to 8 tasks can run this way.
+- **Code changes**: under each answer, a block lists the files it changed.
+  "Show all code" shows or hides every changed line. Undo (and redo) one
+  change, one file or the whole answer; your own later edits stay. Works for
+  Claude Code, Codex and Antigravity, also for files changed by commands. It
+  needs git on your computer, and never writes to your project's git history.
+- **Ask about lines**: click or drag over the line numbers, then ask the AI
+  about exactly those lines.
+- **Open in my editor**: opens the file at the changed line in VS Code, Cursor,
+  Windsurf, Zed, Sublime Text or your text editor (Settings → General).
+- **Changes tab in the side panel**: every change of the chat, answer by
+  answer, with next and previous.
+
+### Improved
+- Wren asks before it quits while tasks are still running.
+- Clicking a chat that is already open in a pane goes to that pane.
+- The phone also shows tasks that run in the background, and your own models.
+
+### Fixed
+- A chat deleted right after a change could come back in the sidebar.
+
 ## 0.3.8
 
 **Fewer tokens, more skills.** Projects keep their notes in small files the AI

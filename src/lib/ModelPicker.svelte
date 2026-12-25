@@ -1,14 +1,17 @@
 <script lang="ts">
   import Popover from './Popover.svelte';
   import AiGlyph from './AiGlyph.svelte';
-  import { ensureModels, effortLabel, modelLists, modelsKey, retryModels } from './models.svelte';
+  import ModelForm from './ModelForm.svelte';
+  import { ensureModels, effortLabel, retryModels } from './models.svelte';
+  import { modelsFor, myModels, setStart, startWith } from './myModels.svelte';
   import { findAccount } from './accounts.svelte';
   import { PROVIDERS, type ModelInfo, type Provider } from './types';
 
   /**
    * The model chip in the message box and its menu, in the sidebar's look:
    * a search box, models in folding groups (by family), Default pinned on
-   * top, and the effort slider fixed at the bottom.
+   * top, and the effort slider fixed at the bottom. "Add a model" keeps a
+   * model id you type (myModels.ts); "Use for new chats" remembers the choice.
    */
   let {
     provider,
@@ -17,6 +20,7 @@
     effort = $bindable(''),
     disabled = false,
     onchange,
+    onmanage,
   }: {
     provider: Provider;
     accountId: string;
@@ -24,13 +28,18 @@
     effort?: string;
     disabled?: boolean;
     onchange: () => void;
+    /** Opens Settings → Models. */
+    onmanage?: () => void;
   } = $props();
 
   let open = $state(false);
   let anchor = $state<HTMLButtonElement>();
   let query = $state('');
   let adding = $state(false);
-  let customText = $state('');
+  /** The id the add form starts with. */
+  let addId = $state('');
+  /** Just added: a note above the list. */
+  let added = $state<{ id: string; label: string; replaced: string | null } | null>(null);
   let showInfo = $state(false);
   let listEl = $state<HTMLElement>();
   let track = $state<HTMLElement>();
@@ -42,11 +51,12 @@
     if (open) return;
     query = '';
     adding = false;
+    added = null;
     showInfo = false;
   });
 
-  const list = $derived(modelLists[modelsKey(provider, accountId)]);
-  const current = $derived(list?.find((m) => m.id === model));
+  const list = $derived(modelsFor(provider, accountId));
+  const current = $derived(list?.find((m) => m.id === model) ?? (model ? list?.find((m) => m.resolved === model) : undefined));
   /** What "Default" means right now (Claude reports it exactly; Codex usually). */
   const defaultInfo = $derived(list?.find((m) => m.is_default));
   const efforts = $derived(current ? current.efforts : model ? [] : (defaultInfo?.efforts ?? list?.[0]?.efforts ?? []));
@@ -107,7 +117,7 @@
     }
     if (model && list && !current && (!q || model.toLowerCase().includes(q))) {
       map.set('Your model id', [
-        { id: model, label: model, efforts: [], default_effort: null, description: 'Your own model id', resolved: null, is_default: false },
+        { id: model, label: model, efforts: [], default_effort: null, description: 'Click to add it to the list', resolved: null, is_default: false },
       ]);
     }
     return [...map.entries()].map(([gname, models], i) => {
@@ -118,7 +128,13 @@
     });
   });
   const shownCount = $derived(groups.reduce((n, g) => n + g.models.length, 0));
-  const showDefault = $derived(!q || 'default'.includes(q) || defaultNote.toLowerCase().includes(q));
+  /** The CLI's own default, unless you replaced that version. */
+  const showDefault = $derived(!defaultInfo?.mine && (!q || 'default'.includes(q) || defaultNote.toLowerCase().includes(q)));
+
+  // ---- what new chats start with ----
+  const start = $derived(startWith(provider, accountId));
+  const isStart = $derived(!!start && start.model === model && start.effort === effort);
+  const startsWith = (id: string) => !!myModels.start[provider] && start?.model === id;
 
   function pickModel(id: string) {
     if (id !== model) {
@@ -131,12 +147,19 @@
     adding = false;
   }
 
-  function useCustom(text: string) {
-    const id = text.trim();
-    if (!id) return;
-    customText = '';
+  /** Open the form, with this id filled in. */
+  function startAdding(id = '') {
+    addId = id.trim();
+    added = null;
+    adding = true;
+  }
+
+  /** Added: this chat uses it, unless the list just moved the chat along (see Pane.svelte). */
+  function onAdded(m: { id: string; label: string; replaced: string | null }) {
     query = '';
-    pickModel(id);
+    added = m;
+    adding = false;
+    if (!m.replaced) pickModel(m.id);
   }
 
   // ---- keyboard in the list: ↑↓ move, ←→ fold, Home/End ----
@@ -183,7 +206,7 @@
       e.preventDefault();
       const first = groups.find((g) => g.models.length)?.models[0];
       if (first) pickModel(first.id);
-      else if (query.trim()) useCustom(query);
+      else if (query.trim()) startAdding(query);
       else pickModel('');
     } else if (e.key === 'Escape' && query) {
       e.preventDefault();
@@ -211,7 +234,7 @@
     !list
       ? 'Effort options appear when the model list has loaded.'
       : model && !current
-        ? "Wren doesn't know the effort levels of this model id."
+        ? 'Add this model to the list to choose its effort levels.'
         : provider === 'antigravity'
           ? `${name} sets its own effort (it's in the model's name).`
           : `${name} has no effort setting.`,
@@ -287,15 +310,25 @@
 </button>
 
 <Popover bind:open {anchor} width={344} label="Model and effort" role="dialog" bare>
+  {#if adding}
+    <div class="top">
+      <button class="ib sm" onclick={() => (adding = false)} aria-label="Back to the models" title="Back">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
+      </button>
+      <span class="t">Add a {aiLabel} model</span>
+    </div>
+    <div class="addform"><ModelForm {provider} {accountId} id={addId} oncancel={() => (adding = false)} ondone={onAdded} /></div>
+  {:else}
   <div class="top">
     <AiGlyph {provider} size={18} />
     <span class="t"><span>{aiLabel}</span>{#if account}<small>· {account.name}</small>{/if}</span>
+    {#if onmanage}<button class="lnk" onclick={() => { open = false; onmanage(); }} title="Settings → Models: edit, remove and sort">Manage</button>{/if}
     <button class="ib sm" aria-label="About models" title="About models" aria-expanded={showInfo} onclick={() => (showInfo = !showInfo)}>
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
     </button>
   </div>
   {#if showInfo}
-    <p class="tip">{NOTE[provider]} Changing the model or effort keeps this conversation.</p>
+    <p class="tip">{NOTE[provider]} Changing the model or effort keeps this conversation. A newer version you add takes the place of the older one.</p>
   {/if}
   <label class="search">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
@@ -308,12 +341,20 @@
     {/if}
   </label>
 
+  {#if added}
+    <div class="added" role="status">
+      <span><b>{added.label}</b> added{added.replaced ? `, ${added.replaced} replaced` : ''}.</span>
+      <button class="lnk" onclick={() => startAdding()}>Add another</button>
+    </div>
+  {/if}
+
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="list" bind:this={listEl} onkeydown={listKeys}>
     {#if showDefault}
       <button class="row def" aria-pressed={!model} onclick={() => pickModel('')} title={`Default: ${defaultNote}`}>
         <span class="dot ring" aria-hidden="true"></span>
         <span class="txt"><span class="nm">Default</span><span class="ds">{defaultNote}</span></span>
+        {#if startsWith('')}<span class="newc">New chats</span>{/if}
         {@render check()}
       </button>
     {/if}
@@ -327,7 +368,7 @@
     {:else if list.length === 0 && !q}
       <div class="empty">
         <b>Couldn't read {aiLabel}'s model list</b>
-        Default still works, or type a model id below.
+        Default still works, or add a model by its id below.
         <button class="mini" onclick={() => retryModels(provider, accountId)}>Try again</button>
       </div>
     {/if}
@@ -343,13 +384,15 @@
           {#each g.models as m (m.id)}
             <button
               class="row"
+              class:fresh={added?.id === m.id}
               data-group={g.key}
-              aria-pressed={model === m.id}
-              onclick={() => pickModel(m.id)}
+              aria-pressed={model === m.id || current === m}
+              onclick={() => (g.name === 'Your model id' ? startAdding(m.id) : pickModel(m.id))}
               title={`${m.label}${m.resolved && m.resolved !== m.id ? ` → ${m.resolved}` : m.label !== m.id ? ` · ${m.id}` : ''}${m.description ? `\n${m.description}` : ''}`}
             >
               <span class="dot {provider}" aria-hidden="true"></span>
               <span class="txt"><span class="nm">{m.label}</span>{#if m.description}<span class="ds">{m.description}</span>{/if}</span>
+              {#if startsWith(m.id)}<span class="newc">New chats</span>{/if}
               {@render check()}
             </button>
           {/each}
@@ -358,29 +401,14 @@
     {/each}
 
     {#if q && list && shownCount === 0}
-      <button class="row add" onclick={() => useCustom(query)}>
+      <button class="row add" onclick={() => startAdding(query)}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        <span class="txt"><span class="nm">Use “{query.trim()}”</span><span class="ds">as the model id</span></span>
+        <span class="txt"><span class="nm">Add “{query.trim()}”</span><span class="ds">as a model</span></span>
       </button>
-    {:else if adding}
-      <form class="addin" onsubmit={(e) => { e.preventDefault(); useCustom(customText); }}>
-        <label class="sr" for="custom-model-{provider}">Model id</label>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input
-          id="custom-model-{provider}"
-          bind:value={customText}
-          placeholder="Model id"
-          autocomplete="off"
-          spellcheck="false"
-          autofocus
-          onkeydown={(e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); adding = false; } }}
-        />
-        <button class="mini" type="submit" disabled={!customText.trim()}>Use</button>
-      </form>
     {:else if !q}
-      <button class="row add" onclick={() => (adding = true)}>
+      <button class="row add" onclick={() => startAdding()}>
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        <span class="txt"><span class="nm">Use another model id…</span></span>
+        <span class="txt"><span class="nm">Add a model…</span></span>
       </button>
     {/if}
   </div>
@@ -429,7 +457,16 @@
         <span>{noEffortWhy}</span>
       </p>
     {/if}
+    <div class="startrow">
+      {#if isStart}
+        <span class="is"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>New chats start with {model ? name : 'Default'} · {effort ? effortLabel(effort) : 'Auto'}</span>
+      {:else}
+        <span>Only this chat</span>
+        <button class="mini" onclick={() => setStart(provider, { model, effort })}>Use for new chats</button>
+      {/if}
+    </div>
   </div>
+  {/if}
 </Popover>
 
 {#snippet check()}
@@ -509,8 +546,18 @@
   .ds { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ck { flex: none; color: var(--accent); visibility: hidden; }
   .row[aria-pressed='true'] .ck { visibility: visible; }
-  .addin { display: flex; gap: 6px; align-items: center; padding: 3px 4px 3px 8px; }
-  .addin input { flex: 1; min-width: 0; font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); color: var(--text); outline: none; }
+  .addform { overflow-y: auto; padding: 4px 14px 14px; }
+  .lnk { flex: none; border: 0; background: transparent; padding: 2px 5px; border-radius: 5px; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 550; cursor: pointer; }
+  .lnk:hover { background: var(--accent-soft); }
+  .added { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 10px 6px; padding: 6px 6px 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--ok) 11%, var(--surface)); font-size: 12.5px; line-height: 1.4; }
+  .added span { flex: 1; min-width: 0; }
+  .added b { font-weight: 600; }
+  .newc { flex: none; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; line-height: 18px; }
+  .row.fresh { animation: fresh 1.8s ease-out; }
+  @keyframes fresh { from { background: var(--accent-soft); } }
+  .startrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-top: 10px; font-size: 12.5px; color: var(--muted); }
+  .startrow .is { display: flex; align-items: center; gap: 7px; min-width: 0; }
+  .startrow .is svg { flex: none; color: var(--ok); }
   .mini { font: inherit; font-size: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 6px; padding: 3px 9px; cursor: pointer; }
   .mini:disabled { opacity: 0.5; cursor: default; }
   .empty { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 12px 10px 8px; font-size: 12.5px; color: var(--muted); line-height: 1.5; text-align: center; }
@@ -549,6 +596,6 @@
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   @media (prefers-reduced-motion: reduce) {
     .caret, .fill, .thumb, .chip, .autopill { transition: none; }
-    .skel i { animation: none; }
+    .skel i, .row.fresh { animation: none; }
   }
 </style>

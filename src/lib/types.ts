@@ -127,6 +127,9 @@ export interface ModelInfo {
   resolved: string | null;
   /** The model the CLI uses when none is chosen. */
   is_default: boolean;
+  /** You added it (myModels.ts); `replaces` = the version it took the place of. */
+  mine?: boolean;
+  replaces?: string | null;
 }
 
 export interface Totals {
@@ -235,7 +238,8 @@ export interface Msg {
   id: number;
   /** notice = something Wren handled for you this turn ('details' = old raw logs, no longer shown). */
   /** visual = a page the AI made (`detail` = its path), opened in the browser panel. */
-  role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'notice' | 'details' | 'approval' | 'question' | 'divider' | 'visual';
+  /** changes = the code this answer changed (`changes`). */
+  role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'notice' | 'details' | 'approval' | 'question' | 'divider' | 'visual' | 'changes';
   text: string;
   /** Tool calls: the command/file/query. */
   detail?: string;
@@ -269,6 +273,68 @@ export interface Msg {
   questions?: Question[];
   answers?: Record<string, string[]>;
   questionState?: 'waiting' | 'answered' | 'skipped' | 'expired';
+  changes?: AnswerChanges;
+}
+
+/** What a pane tells the window about its task (the background list, "Pause all"). */
+export interface PaneWork {
+  busy: boolean;
+  paused: boolean;
+  /** Waits for a usage reset, then goes on by itself. */
+  waiting: boolean;
+  /** Needs you. */
+  needs: 'approval' | 'question' | 'limit' | null;
+  provider: Provider;
+  title: string;
+  /** The approval it waits for, when Allow / Deny is enough (not a plan). */
+  ask: { id: number; title: string } | null;
+  /** When the task started (ms). */
+  since: number;
+  /** What the AI does right now. */
+  now: string;
+  /** The last task ended with an error. */
+  failed: boolean;
+}
+
+/** What the window can ask a pane to do (exported by Pane.svelte). */
+export interface PaneActions {
+  startNew(): Promise<void>;
+  startNewIn(cwd: string): Promise<void>;
+  openConversation(id: string): Promise<void>;
+}
+
+/** A block of changed lines (see src-tauri/src/changes.rs). */
+export interface ChangeHunk {
+  old: number;
+  new: number;
+  where: string;
+  /** " same", "-removed", "+added" */
+  lines: string[];
+  noEolOld?: boolean;
+  noEolNew?: boolean;
+  /** You undid it. */
+  undone?: boolean;
+}
+
+export interface ChangedFile {
+  /** Path inside `root`. */
+  path: string;
+  /** Changed, new or deleted. */
+  kind: 'M' | 'A' | 'D';
+  binary: boolean;
+  /** Too many lines to keep with the chat. */
+  big: boolean;
+  add: number;
+  del: number;
+  hunks: ChangeHunk[];
+}
+
+export interface AnswerChanges {
+  /** The project's top folder. */
+  root: string;
+  files: ChangedFile[];
+  /** Changed files that aren't in the list. */
+  more: number;
 }
 
 /** One question of a question form the AI asked (Claude AskUserQuestion, Codex request_user_input). */

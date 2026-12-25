@@ -34,6 +34,9 @@ export async function getConversation(id: string) {
 }
 
 export async function deleteConversation(id: string) {
+  // A save still waiting would bring the chat back.
+  clearTimeout(timers.get(id));
+  timers.delete(id);
   await invoke('delete_conversation', { id });
   history.list = history.list.filter((m) => m.id !== id);
 }

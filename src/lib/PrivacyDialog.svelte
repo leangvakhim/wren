@@ -96,7 +96,7 @@
         {@render icon(ICON.folder)}
         <div class="t">
           <b>Your chats, settings and usage stay here</b>
-          <small>Conversations, settings, the accounts list and usage numbers are saved only in Wren's own folder.</small>
+          <small>Conversations (with the code lines each answer changed), settings, the accounts list and usage numbers are saved only in Wren's own folder. While a task runs, Wren also keeps a snapshot of the project there to show what changed; it's deleted when Wren starts again.</small>
           <div class="path">
             <code title={dataFolder}>{dataFolder || 'Wren app data folder'}</code>
             <button class="w-icon sm" onclick={copyFolder} disabled={!dataFolder} aria-label="Copy the folder path" title={copied ? 'Copied' : 'Copy'}>

@@ -2,6 +2,8 @@ import { invoke, Channel } from '@tauri-apps/api/core';
 import type { ModelInfo, Msg, SentFile } from './types';
 import type { AiEdit, NewTask, PanePatch, PhoneApp, PhoneMsg, PhonePaneMeta, PhoneRequest, ProjectChanges, Uploaded } from './remoteTypes';
 import { stepLabel } from './chatView';
+import { compose } from './myModels';
+import { myModels } from './myModels.svelte';
 import { securityNote } from './notify.svelte';
 
 /** Phone link state from Rust (src-tauri/src/remote/mod.rs). */
@@ -110,9 +112,11 @@ export interface WindowRemote {
   app(): Omit<PhoneApp, 't' | 'panes' | 'canAdd'>;
   /** On-screen position of a slot (-1 = not shown). */
   position(slot: number): number;
-  /** Slots on screen, in order. */
+  /** Slots on screen, in order, then tasks that run without a pane. */
   visible(): number[];
-  /** Show one more pane (throws when all 4 are open); returns its slot. */
+  /** One more pane fits on the screen. */
+  room(): boolean;
+  /** Show one more pane (throws when all 4 are on screen); returns its slot. */
   addPane(): Promise<number>;
 }
 
@@ -189,7 +193,8 @@ function sendPane(conn: number, c: Conn, slot: number, reset = false) {
   if (reset) c.sent.clear();
   const msgs = h
     .messages()
-    .filter((m) => m.role !== 'details')
+    // The phone has its own Changes tab.
+    .filter((m) => m.role !== 'details' && m.role !== 'changes')
     .slice(-MAX_MSGS)
     .map((m) => toPhone(m, h.editable));
   const upd: PhoneMsg[] = [];
@@ -221,7 +226,7 @@ function appState(): PhoneApp | null {
     .visible()
     .map((s) => paneMeta(s))
     .filter((m): m is PhonePaneMeta => !!m);
-  return { t: 'app', panes: list, canAdd: list.length < 4 || list.some((m) => panes.get(m.slot)?.isEmpty()), ...win.app() };
+  return { t: 'app', panes: list, canAdd: win.room() || list.some((m) => panes.get(m.slot)?.isEmpty()), ...win.app() };
 }
 
 function sendApp(force = false) {
@@ -334,7 +339,7 @@ async function run(conn: number, c: Conn, r: PhoneRequest): Promise<unknown> {
       return { slot: h.slot };
     }
     case 'models':
-      return invoke<ModelInfo[]>('list_models', { provider: r.provider, accountId: r.accountId });
+      return invoke<ModelInfo[]>('list_models', { provider: r.provider, accountId: r.accountId }).then((l) => compose(r.provider, l, $state.snapshot(myModels.added[r.provider]), myModels.order[r.provider]));
     case 'changes': {
       const h = pane(r.slot);
       const root = rootOf(h);

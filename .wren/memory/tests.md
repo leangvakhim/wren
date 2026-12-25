@@ -13,6 +13,9 @@ CI (`ci.yml`) runs everything on every push; `website.yml` runs the Python tests
 | Approval / question link state | `link.rs` (4) | `cargo test link::` |
 | Switching AI (recap / handoff) | `handoff.rs` (3) | `cargo test handoff::` |
 | Models and effort | `models.rs` (5) | `cargo test models::` |
+| Your own models (rules) | `src/lib/myModels.test.ts` | `node --experimental-strip-types --no-warnings src/lib/myModels.test.ts` |
+| Code changes: snapshots, undo, paths | `changes.rs` (4) | `cargo test changes::` |
+| Code changes: rows, counts, two panes in one folder | `src/lib/changes.test.ts` | `node --experimental-strip-types --no-warnings src/lib/changes.test.ts` |
 | Saved conversations, usage records | `history.rs` (1) | `cargo test history::` |
 | AI accounts | `accounts.rs` (4) | `cargo test accounts::` |
 | Sign-in PTY (link finder, real `claude auth login` output) | `login.rs` (3) | `cargo test login::` |
@@ -32,7 +35,7 @@ CI (`ci.yml`) runs everything on every push; `website.yml` runs the Python tests
 | Phone link (Rust) | `remote/crypto.rs` (3), `remote/mod.rs` (9), `remote/push.rs` (3), `remote/store.rs` (4), `remote/twofa.rs` (3) | `cargo test remote::` (or `remote::crypto::` etc.) |
 | Relay | `relay/test/core.test.ts` (11) | `npm test --prefix relay` |
 | Phone page | no unit tests; `phone/test/e2e-phone.ts` (driven by `real_relay_round_trip`), `phone/test/fake-wren.ts` (manual: `node --experimental-strip-types phone/test/fake-wren.ts <relay base>`) | `npm run check:phone` |
-| App UI screens | Playwright scripts with mocked IPC, OUTSIDE the repo in `/tmp/wren-pw` (only `skills-memory.cjs`, 28 checks, is still there; `mock.js` + `npm i playwright` + cached chromium-1255) | `npm run dev`, then `node /tmp/wren-pw/<screen>.cjs http://localhost:1420/ light` (and `dark`) |
+| App UI screens | Playwright scripts with mocked IPC, OUTSIDE the repo in `/tmp/wren-pw` (`models-tasks-changes.cjs` = own models, background tasks, code changes, 56 checks, + its `mock.js`, made 2026-12-25; the older ones are gone) | `npm run dev`, then `node /tmp/wren-pw/<screen>.cjs http://localhost:1420/ light` (and `dark`) |
 
 ## Opt-in tests (only when the work is about them)
 

@@ -21,6 +21,8 @@ export interface Settings {
    * .wren/memory/ and run only the related tests (saves tokens).
    */
   leanMemory: boolean;
+  /** Editor for "Open in my editor" (names in src-tauri/src/changes.rs; 'auto' = the first one found). */
+  editor: string;
 }
 
 export interface NotifySettings {
@@ -45,6 +47,7 @@ const DEFAULTS: Settings = {
   notify: { enabled: true, approval: true, question: true, done: true, problems: true, sound: true },
   codexPrivate: true,
   leanMemory: true,
+  editor: 'auto',
 };
 
 function load(): Settings {

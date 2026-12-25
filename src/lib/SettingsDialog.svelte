@@ -2,6 +2,7 @@
   import { invoke } from '@tauri-apps/api/core';
   import Logo from './Logo.svelte';
   import Switch from './Switch.svelte';
+  import ModelsSettings from './ModelsSettings.svelte';
   import TabWindow, { type WinTab } from './TabWindow.svelte';
   import { ICON } from './winIcons';
   import { saveSettings, settings, type OnLimit } from './settings.svelte';
@@ -13,13 +14,14 @@
 
   let {
     open = $bindable(false),
+    tab = $bindable('general'),
     installed,
     onopenprivacy,
-  }: { open: boolean; installed: Partial<Record<Provider, string | null>>; onopenprivacy?: () => void } = $props();
+  }: { open: boolean; tab?: string; installed: Partial<Record<Provider, string | null>>; onopenprivacy?: () => void } = $props();
 
-  let tab = $state('general');
   const TABS: WinTab[] = [
     { key: 'general', label: 'General', icon: ICON.gauge },
+    { key: 'models', label: 'Models', icon: '<path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/>' },
     { key: 'notifications', label: 'Notifications', icon: ICON.bell },
     { key: 'privacy', label: 'Privacy', icon: ICON.shield },
     { key: 'start', label: 'Start & updates', icon: ICON.refresh },
@@ -35,6 +37,16 @@
     { value: 'switch', label: 'Continue with another AI', hint: 'Moves the conversation to the next AI below, with a recap, and carries on.' },
     { value: 'wait', label: 'Wait and continue', hint: 'Waits for the limit to reset, then sends your last message again.' },
     { value: 'off', label: 'Just tell me', hint: 'Shows the limit in the pane and does nothing else.' },
+  ];
+
+  const EDITORS = [
+    ['auto', 'The first one found'],
+    ['vscode', 'VS Code'],
+    ['cursor', 'Cursor'],
+    ['windsurf', 'Windsurf'],
+    ['zed', 'Zed'],
+    ['sublime', 'Sublime Text'],
+    ['system', "The computer's text editor"],
   ];
 
   const NOTIFY_KINDS = [
@@ -102,6 +114,7 @@
         'Waiting only works while Wren is open.',
       ],
     },
+    models: { heading: 'Models', line: 'The models in the menu of each chat, and what new chats start with.' },
     notifications: {
       heading: 'Notifications',
       line: 'Only while Wren is in the background.',
@@ -191,6 +204,17 @@
         <Switch bind:checked={settings.leanMemory} label="Lean project memory" onchange={saveSettings} />
       </div>
     </div>
+    <div class="w-label">Code changes</div>
+    <div class="w-card">
+      <div class="w-srow">
+        <div class="t"><b>Open files in</b><small>“Open in my editor” in the block with the code changes.</small></div>
+        <select aria-label="Code editor" bind:value={settings.editor} onchange={saveSettings}>
+          {#each EDITORS as [v, l]}<option value={v}>{l}</option>{/each}
+        </select>
+      </div>
+    </div>
+  {:else if tab === 'models'}
+    <ModelsSettings />
   {:else if tab === 'notifications'}
     <div class="w-card">
       <div class="w-srow">
