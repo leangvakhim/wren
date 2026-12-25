@@ -11,6 +11,10 @@ User asked for CI/CD for changes to Wren and to the website ("implement if missi
 - Docs: README "CI/CD" + new "Release" steps; website/deploy.md Part 1.2 / 7.2 / troubleshooting; CHANGELOG header.
 - Verified: actionlint (all 3 workflows), the versions script in 4 cases, the publish checks read-only against v0.2.6, every Linux/macOS step locally on the Mac (svelte-check 0/0 x2, builds, outputs unchanged, limits + relay tests, clippy -D warnings clean, cargo test 104) and the linux job in an ubuntu:22.04 container (see progress log). NOT verified: Windows clippy (no Windows target here), a real Actions run, the real tag -> release -> publish chain.
 
+## Public again, only GitHub's runners (2026-12-25)
+
+User made the repo public and doesn't want a runner on their own Mac. `ci.yml` + `release.yml`: `MAC_RUNNER` and all self-hosted branches removed, Mac jobs = `macos-latest`; the macOS/Windows compile checks run on every push and pull request again (free for a public repo). Never add a self-hosted runner while the repo is public. The "Mac runner" and "Moving plan" lines below are history. Pointer releases for copies <= 0.2.7 are created again (repo is public). Secret scan of the whole git history that day: no keys (common token formats).
+
 ## Private source + public releases repo (2026-12-07)
 
 User wants the SOURCE secret, releases public, for free. Answers via the form (all recommended): public repo `leangvakhim/wren-releases` (no code), copy all old releases, Mac builds on the user's Mac as a self-hosted runner, website GitHub links -> the public repo ("Source on GitHub" removed).

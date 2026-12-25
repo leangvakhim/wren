@@ -95,10 +95,9 @@ Mac, the first launch needs System Settings → Privacy & Security → "Open Any
 | `releases-repo.yml` (**Releases repo**) | changes to `release-repo/`, or Run workflow | writes the public repo's README and copies every published release of this repo into it (safe to re-run) |
 | `website.yml` | changes to `website/` or `CHANGELOG.md`, the release workflow, or Run workflow | builds the website and uploads it ([website/deploy.md](website/deploy.md)) |
 
-## Releases repo (source private, downloads public)
+## Releases repo (downloads)
 
-The source code can stay private: everything people download lives in a
-separate **public** repo, <https://github.com/leangvakhim/wren-releases>, which
+Everything people download lives in a separate **public** repo, <https://github.com/leangvakhim/wren-releases>, which
 holds no code. `release.yml` builds here and uploads only the finished files
 there; the in-app updater (`tauri.conf.json` → `plugins.updater.endpoints`) and
 the website read from there.
@@ -123,51 +122,18 @@ One-time setup:
 When the token expires, releases fail with a 401: make a new one (step 2) and
 replace the secret (step 3).
 
-### Moving: copies that still look in this repo
+### Copies that still look in this repo
 
 Copies up to 0.2.7 check `leangvakhim/wren`'s latest release for updates. While
-this repo is still public, the release workflow also creates a small release
-here holding only `latest.json` (links pointing to `wren-releases`), so they
-update to a version that knows the new address. So:
+this repo is public, the release workflow also creates a small release here
+holding only `latest.json` (links pointing to `wren-releases`), so they update
+to a version that knows the new address.
 
-1. Release 0.2.8 (or newer) the normal way while this repo is **public**.
-2. Wait about 2 weeks: Wren checks for updates at start and every 6 hours.
-3. Then make this repo private: Settings → General → Danger Zone → Change
-   visibility → Private. From then on the small pointer release is skipped
-   by itself. Copies that never updated have to be downloaded again from the
-   website once.
-4. Build the Mac versions on your Mac (below) and set the variable
-   `MAC_RUNNER` = `self-hosted`, so the private repo doesn't use up its free
-   Actions minutes.
+### Where the builds run
 
-### Build the Mac versions on your Mac
-
-A private repo gets 2,000 free Actions minutes a month, and GitHub's Mac
-runners count 10× (one release ≈ 265 minutes). A **self-hosted runner** on your
-own Mac costs no minutes:
-
-1. Make sure Wren builds on the Mac in Terminal (`npm run tauri build`): Xcode
-   command line tools, Node and rustup are installed.
-2. `leangvakhim/wren` → Settings → Actions → Runners → **New self-hosted
-   runner** → macOS, ARM64. Run the shown commands in Terminal (download, then
-   `./config.sh --url … --token …`; press Enter to keep the default name and
-   labels `self-hosted, macOS, ARM64`). Run them in a Terminal where `node -v`
-   and `cargo -V` work: the runner remembers that PATH.
-3. Start it in the background, also after a restart: `./svc.sh install` then
-   `./svc.sh start` (in the runner folder). It runs while you're logged in.
-4. Settings → Secrets and variables → Actions → **Variables** → New repository
-   variable: `MAC_RUNNER` = `self-hosted`.
-
-With `MAC_RUNNER` set, both Mac builds of a release run on your Mac (one after
-the other, ~10 min each on the first run, faster later because the build folder
-is kept), and CI's macOS/Windows compile checks only run when the version goes
-up. Linux and Windows still build on GitHub (~35 minutes per release). If the
-Mac is asleep, the release waits; after 24 hours GitHub cancels it, and **Re-run
-failed jobs** continues. Delete the variable to go back to GitHub's Mac runners.
-
-Only use the self-hosted runner with the PRIVATE repo: on a public repo, other
-people's pull requests could run code on your Mac. (CI never sends pull
-requests to it.)
+All builds, Mac included, run on GitHub's own runners, which are free for a
+public repo. Don't connect your own computer as a self-hosted runner while this
+repo is public: other people's pull requests could run code on it.
 
 ## Release for macOS, Windows and Linux
 

@@ -19,7 +19,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeF
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const REPO = 'leangvakhim/wren-releases';   // the PUBLIC repo with the downloads (the code repo is private)
+const REPO = 'leangvakhim/wren-releases';   // the PUBLIC repo with the downloads (no code in it)
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 const SRC = join(HERE, 'src');

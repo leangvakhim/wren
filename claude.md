@@ -34,7 +34,7 @@ The user's rules and the must-know rules are below. Everything else lives in
     in `relay/` if it has a target; `build/`, `.svelte-kit/`, `relay/public/`,
     `website/dist/`; screenshots/traces/logs in `/tmp/wren-pw` (keep its
     `.cjs`/`.js` scripts, `mock.js` and `node_modules`).
-  - Keep `node_modules/` everywhere and the runner's `~/actions-runner`.
+  - Keep `node_modules/` everywhere.
   - Release tasks: clean only after the release commit is pushed.
   - End with one line, e.g. `Cleaned: target (5.5 GB), stopped vite.`
 - Keep the memory up to date at the end of every session:
@@ -66,8 +66,8 @@ and shows the events as a chat. Up to 4 panes.
   version files (tauri.conf.json, package.json, package-lock.json, Cargo.toml,
   Cargo.lock) in one commit, push. CI tags and publishes. If CI already tagged
   but the release didn't finish, run `release.yml` by hand from that tag.
-- Mac builds run on the user's self-hosted runner (`~/actions-runner`); the Mac
-  must be on during a release. Never use `node-version: lts/*` in workflows.
+- All builds run on GitHub's runners (the repo is public since 2026-12-25; never
+  a self-hosted runner on a public repo). Never use `node-version: lts/*` in workflows.
 - Changelog text may contain `$`: never pass it to `String.replace` as a string.
 - Secrets go in the OS keychain, except the phone-link secrets (private 0600
   file). Wren never reads or stores the CLIs' login tokens. No automatic
