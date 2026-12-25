@@ -17,7 +17,7 @@
   import BrowserPanel from './BrowserPanel.svelte';
   import ChangeBlock from './ChangeBlock.svelte';
   import ChangesPanel from './ChangesPanel.svelte';
-  import { namedIn, pathFor, shared, withRefs, workEnded, workStarted, type LineRef } from './changes';
+  import { couldChange, filesChanged, folderKnown, folderRead, namedIn, nothingText, pathFor, shared, untrackedText, withRefs, workEnded, workStarted, type LineRef } from './changes';
   import { applyLimitEvent, dismissedWarnings, levelOf, planLimits, refreshLimits, resetText, usedNow } from './planLimits.svelte';
   import { estimateCost } from './pricing';
   import { getConversation, history, renameConversation, saveConversation } from './history.svelte';
@@ -272,6 +272,13 @@
   /** The project folder before the last message; every end of its task compares with it. */
   let snap: { root: string; tree: string } | null = null;
   let snapFor = -1;
+  /** Why there is no `snap` (`Why` in changes.rs), and whether the AI started before it was ready. */
+  let snapWhy = '';
+  let snapLate = false;
+  /** The message went out (it waits for the snapshot first). */
+  let snapDone = false;
+  /** The first look at a large folder takes a few seconds: shown as the task's status. */
+  let preparing = $state(false);
   /** Undone / redone changes the AI doesn't know about yet: sent with the next message. */
   let undoNotes = new Map<string, string>();
   /** Lines you want to ask about, shown above the message box. */
@@ -279,51 +286,130 @@
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  /** Before a message goes out. Waits a moment at most, so a slow disk never holds it up. */
+  /**
+   * Before a message goes out. The first look at a folder may take a while
+   * (15 s at most); after that a slow disk holds a message up only for a moment.
+   */
   async function beginChanges(turn: number) {
     snap = null;
     snapFor = turn;
-    if (!config.cwd) return;
-    const taking = invoke<{ root: string; tree: string } | null>('changes_begin', { cwd: config.cwd })
-      .then((s) => {
-        if (snapFor !== turn || !s) return;
-        snap = s;
-        if (busy) workStarted(paneId, s.root);
+    snapWhy = '';
+    snapLate = snapDone = false;
+    const cwd = config.cwd;
+    let ready = false;
+    const taking = invoke<{ snap: { root: string; tree: string } | null; why: string | null }>('changes_begin', { cwd })
+      .then((r) => {
+        if (r.snap) folderRead(cwd);
+        if (snapFor !== turn) return;
+        snap = r.snap;
+        if (!r.snap) snapWhy = r.why ?? 'failed';
+        else if (busy) workStarted(paneId, r.snap.root);
       })
-      .catch(() => {});
-    await Promise.race([taking, sleep(2500)]);
+      .catch(() => {
+        if (snapFor === turn) snapWhy = 'failed';
+      })
+      .then(() => (ready = true));
+    const slow = setTimeout(() => (preparing = snapFor === turn), 500);
+    await Promise.race([taking, sleep(folderKnown(cwd) ? 2500 : 15_000)]);
+    clearTimeout(slow);
+    if (snapFor !== turn) return;
+    preparing = false;
+    snapLate = !ready;
+    snapDone = true;
   }
 
-  /** The task ended (or was stopped): its block goes under the answer. */
-  async function recordChanges() {
+  /**
+   * The task ended (or was stopped): its block goes under the answer. When
+   * there is nothing to show, a line says so, or why Wren couldn't look:
+   * a missing block is never silent. Returns how many files changed.
+   */
+  async function recordChanges(): Promise<number> {
     workEnded(paneId);
+    // Stopped before the message went out.
+    if (!snapDone) {
+      snapFor = -1;
+      preparing = false;
+      return 0;
+    }
     const s = snap;
     const turn = snapFor;
     const conv = convId;
-    if (!s) return;
-    let c: AnswerChanges;
-    try {
-      c = { root: s.root, ...(await invoke<Omit<AnswerChanges, 'root'>>('changes_end', s)) };
-    } catch {
-      return;
+    const sentAt = turnSentAt;
+    let c: AnswerChanges | null = null;
+    let why = s ? '' : snapWhy || 'late';
+    if (s) {
+      try {
+        c = { root: s.root, ...(await invoke<Omit<AnswerChanges, 'root'>>('changes_end', s)), ...(snapLate ? { late: true } : {}) };
+      } catch {
+        why = 'compare';
+      }
     }
     const u = conv === convId ? messages.findIndex((m) => m.id === turn && m.role === 'user') : -1;
-    if (u < 0) return;
+    if (u < 0) return 0;
     let end = messages.findIndex((m, i) => i > u && m.role === 'user');
     if (end < 0) end = messages.length;
     const steps = messages.slice(u, end);
     // Another pane worked in the same folder meanwhile: only the files this chat's steps name.
-    if (shared(paneId, s.root, turnSentAt)) c = namedIn(c, config.cwd, steps);
+    if (c && shared(paneId, c.root, sentAt)) c = namedIn(c, config.cwd, steps);
     const before = steps.findIndex((m) => m.role === 'changes');
     // The AI went on after the first end (a background command finished): the block is made again.
     if (before >= 0) {
+      const old = steps[before].id;
+      freshChanges = freshChanges.filter((x) => x.id !== old);
       messages.splice(u + before, 1);
       end--;
     }
-    if (c.files.length || c.more) messages.splice(end, 0, { role: 'changes', id: nextId++, text: '', changes: c });
-    if (before >= 0 || c.files.length || c.more) persist();
+    const n = c ? c.files.length + c.more : 0;
+    const id = nextId++;
+    if (c && n) {
+      messages.splice(end, 0, { role: 'changes', id, text: '', changes: c });
+      // The badge comes only if you don't see the block at once.
+      setTimeout(() => {
+        if (byId(id) && !lookingAt(id)) freshChanges = [...freshChanges, { id, n }];
+      }, 400);
+    } else if (!c) messages.splice(end, 0, { role: 'changes', id, text: untrackedText(why), track: 'off' });
+    else if (couldChange(steps) || c.others?.length) messages.splice(end, 0, { role: 'changes', id, text: nothingText(c), track: 'none' });
+    persist();
     scrollToEnd();
+    return n;
   }
+
+  // ---- the "3 files changed" badge in the header, until you have seen the block ----
+  let freshChanges = $state<{ id: number; n: number }[]>([]);
+  const freshCount = $derived(freshChanges.reduce((sum, x) => sum + (messages.some((m) => m.id === x.id) ? x.n : 0), 0));
+  /** Change blocks that are on the screen now. */
+  const inView = new Set<number>();
+  const lookingAt = (id: number) => inView.has(id) && !background && document.hasFocus();
+  function checkSeen() {
+    if (freshChanges.some((x) => lookingAt(x.id))) freshChanges = freshChanges.filter((x) => !lookingAt(x.id));
+  }
+  function watchBlock(node: HTMLElement, id: number) {
+    const io = new IntersectionObserver((es) => {
+      if (es[es.length - 1].isIntersecting) inView.add(id);
+      else inView.delete(id);
+      checkSeen();
+    });
+    io.observe(node);
+    return {
+      destroy() {
+        io.disconnect();
+        inView.delete(id);
+      },
+    };
+  }
+  $effect(() => {
+    if (!background) untrack(checkSeen);
+  });
+  /** The badge: go to the oldest block you haven't seen. */
+  function goToFresh() {
+    const id = freshChanges[0]?.id;
+    if (id === undefined) return;
+    freshChanges = freshChanges.slice(1);
+    pinned = false;
+    listEl?.querySelector(`[data-chg="${id}"]`)?.scrollIntoView({ block: 'start', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  }
+  /** The last answer couldn't be tracked. */
+  const untracked = $derived(messages.filter((m) => m.role === 'changes').at(-1)?.track === 'off');
 
   const answersWithChanges = $derived.by(() => {
     const out: { m: Msg; asked: string }[] = [];
@@ -336,6 +422,7 @@
   });
 
   function showChanges() {
+    freshChanges = [];
     panelTab = 'changes';
     browserOpen = true;
   }
@@ -987,6 +1074,7 @@
 
   const verb = $derived.by(() => {
     if (paused) return 'Paused';
+    if (preparing) return 'Getting ready to track changes';
     if (waitingQuestion) return 'Waiting for your answer';
     if (waitingApproval) return 'Waiting for your approval';
     if (thinking) return 'Thinking';
@@ -1641,7 +1729,7 @@
         checkRefusal(ev.error);
         expireApprovals();
         endTurn();
-        recordChanges();
+        const recording = recordChanges();
         showFormAtEnd(!!ev.error);
         revertAfterRetry();
         applyPermissionAfterTurn();
@@ -1676,7 +1764,11 @@
         if (!ev.error) showNewVisuals();
         const resumed = !!ev.error && !pendingLimit && continueAfterPause(ev.error);
         if (ev.error && !pendingLimit && !resumed) tell('problems', 'stopped with an error', firstLine(ev.error));
-        else if (!ev.error && !refusedThisTurn) tell('done', 'finished', firstLine(lastAnswer()) || 'The task is done.');
+        else if (!ev.error && !refusedThisTurn) {
+          const said = firstLine(lastAnswer()) || 'The task is done.';
+          // How many files changed is known a moment later.
+          Promise.race([recording, sleep(3000).then(() => 0)]).then((n) => tell('done', 'finished', n ? `${filesChanged(n)}. ${said}` : said));
+        }
         // Codex doesn't report limits during a turn, so ask it (at most once a minute).
         // Claude normally sends them during the turn; ask only if it didn't.
         if (config.provider === 'codex') refreshLimits(config.accountId, 'codex', 60_000);
@@ -1917,6 +2009,8 @@
     forgetConversation();
     snap = null;
     snapFor = -1;
+    preparing = false;
+    freshChanges = [];
     workEnded(paneId);
     undoNotes.clear();
     refs = [];
@@ -2060,6 +2154,8 @@
       cancelEdit();
       snap = null;
       snapFor = -1;
+      preparing = false;
+      freshChanges = [];
       workEnded(paneId);
       undoNotes.clear();
       refs = [];
@@ -2551,6 +2647,9 @@
     onaibrowser={changeAiBrowser}
     onnew={startNew}
     changeCount={answersWithChanges.length}
+    {untracked}
+    {freshCount}
+    onfresh={goToFresh}
     onchanges={showChanges}
     onclose={requestClose}
     onrename={renameChat}
@@ -2836,7 +2935,14 @@
             <button class="primary" onclick={() => m.detail && openVisual(m.detail)}>Open</button>
           </div>
         {:else if m.role === 'changes' && m.changes}
-          <ChangeBlock changes={m.changes} locked={busy} onundo={(p, u) => undoChanges(m, p, u)} onask={(r) => askAbout(m, r)} onpanel={showChanges} />
+          <div class="chgwrap" data-chg={m.id} use:watchBlock={m.id}>
+            <ChangeBlock changes={m.changes} locked={busy} onundo={(p, u) => undoChanges(m, p, u)} onask={(r) => askAbout(m, r)} onpanel={showChanges} />
+          </div>
+        {:else if m.role === 'changes'}
+          <div class="track" class:off={m.track === 'off'} role="status" title={m.track === 'none' ? "Files in .gitignore, secrets like .env and files above 5 MB aren't checked." : undefined}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={m.track === 'off' ? 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z' : 'm5 12 5 5L20 7'} /></svg>
+            <span>{m.text}</span>
+          </div>
         {:else if m.role === 'divider'}
           <div class="divider" role="separator" aria-label={m.text}><span>{m.text}</span></div>
         {:else if m.role === 'notice'}
@@ -3090,7 +3196,7 @@
     <div class="bpane" class:cover={panelTab === 'changes' && wcls !== 'l'} style:flex-basis={`${browserShare * 100}%`}>
       <BrowserPanel bind:this={browser} bind:tab={panelTab} changeCount={answersWithChanges.length} {paneId} onclose={() => (browserOpen = false)} onrestore={(note) => (designNote = designNote ? `${designNote} Then: ${note}` : note)}>
         {#snippet changes()}
-          <ChangesPanel answers={answersWithChanges} locked={busy} onundo={undoChanges} onask={askAbout} />
+          <ChangesPanel answers={answersWithChanges} {untracked} locked={busy} onundo={undoChanges} onask={askAbout} />
         {/snippet}
       </BrowserPanel>
     </div>
@@ -3105,7 +3211,7 @@
   {/if}
 </section>
 
-<svelte:window onkeydown={(e) => { if (e.key === 'Escape' && viewing) viewing = null; }} />
+<svelte:window onfocus={checkSeen} onkeydown={(e) => { if (e.key === 'Escape' && viewing) viewing = null; }} />
 
 <style>
   .pane {
@@ -3332,6 +3438,11 @@
   .divider::before, .divider::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
   .divider span { max-width: 80%; text-align: center; overflow-wrap: anywhere; }
   .notice { background: var(--warn-bg); color: var(--text); padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+  .chgwrap { min-width: 0; scroll-margin-top: 12px; }
+  .track { display: flex; align-items: flex-start; gap: 7px; min-width: 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .track svg { flex: none; margin-top: 2px; }
+  .track span { min-width: 0; overflow-wrap: anywhere; }
+  .track.off { padding: 8px 12px; border-radius: 8px; background: var(--warn-bg); color: var(--text); font-size: 13px; }
   .composer { position: relative; padding: 4px 12px 0; }
   .slash {
     position: absolute; left: 12px; bottom: calc(100% - 2px); z-index: 20; width: min(380px, calc(100% - 24px)); padding: 6px;

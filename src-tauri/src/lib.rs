@@ -873,10 +873,10 @@ fn asks_before_quit(app: &tauri::AppHandle) -> bool {
 
 // ---------------- what each answer changed ----------------
 
-/// The project folder before a message is sent (None: it can't be tracked).
+/// The project folder before a message is sent, or why it can't be tracked.
 #[tauri::command]
-async fn changes_begin(app: tauri::AppHandle, cwd: String) -> Result<Option<changes::Snap>, String> {
-    blocking(move || Ok(app.state::<changes::Snapshots>().take(&cwd))).await
+async fn changes_begin(app: tauri::AppHandle, cwd: String) -> Result<changes::Begin, String> {
+    blocking(move || Ok(app.state::<changes::Snapshots>().take(&cwd).into())).await
 }
 
 /// Everything that changed since `changes_begin`.

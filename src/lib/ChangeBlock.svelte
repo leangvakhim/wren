@@ -1,6 +1,6 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { canUndo, counts, isUndone, rowsOf, span, type LineRef, type Row } from './changes';
+  import { canUndo, counts, filesChanged, isUndone, LATE, othersText, rowsOf, span, type LineRef, type Row } from './changes';
   import { copyText } from './markdown';
   import { settings } from './settings.svelte';
   import type { AnswerChanges, ChangedFile, ChangeHunk } from './types';
@@ -137,7 +137,7 @@
     <button class="tg" aria-expanded={!shut} onclick={() => (shut = !shut)}>
       <svg class="caret" class:shut width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
       <svg class="fi" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM9 10h6M12 13V7M9 17h6" /></svg>
-      <span>{files.length + changes.more} file{files.length + changes.more === 1 ? '' : 's'} changed</span>
+      <span>{filesChanged(files.length + changes.more)}</span>
     </button>
     {#if allUndone}<span class="mut">All undone</span>{:else}{@render num(total)}{/if}
     <span class="acts">
@@ -159,6 +159,7 @@
     <div class="bar bad" role="alert"><span>{problem}</span><button class="mini" onclick={() => (problem = '')}>OK</button></div>
   {/if}
   {#if said}<div class="bar" role="status"><span>{said}</span></div>{/if}
+  {#if changes.late}<div class="bar warn" role="status"><span>{LATE}</span></div>{/if}
 
   {#if !shut}
     {#each files as f (f.path)}
@@ -229,6 +230,7 @@
       {/if}
     {/each}
     {#if changes.more}<p class="none">And {changes.more} more file{changes.more === 1 ? '' : 's'}.</p>{/if}
+    {#if changes.others?.length}<p class="none">{othersText(changes.others)}</p>{/if}
   {/if}
 </section>
 

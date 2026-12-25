@@ -14,8 +14,8 @@ CI (`ci.yml`) runs everything on every push; `website.yml` runs the Python tests
 | Switching AI (recap / handoff) | `handoff.rs` (3) | `cargo test handoff::` |
 | Models and effort | `models.rs` (5) | `cargo test models::` |
 | Your own models (rules) | `src/lib/myModels.test.ts` | `node --experimental-strip-types --no-warnings src/lib/myModels.test.ts` |
-| Code changes: snapshots, undo, paths | `changes.rs` (4) | `cargo test changes::` |
-| Code changes: rows, counts, two panes in one folder | `src/lib/changes.test.ts` | `node --experimental-strip-types --no-warnings src/lib/changes.test.ts` |
+| Code changes: snapshots, reasons, limits, undo, paths | `changes.rs` (7, 1 opt-in) | `cargo test changes::` |
+| Code changes: rows, counts, two panes in one folder, lines for answers without a block | `src/lib/changes.test.ts` | `node --experimental-strip-types --no-warnings src/lib/changes.test.ts` |
 | Saved conversations, usage records | `history.rs` (1) | `cargo test history::` |
 | AI accounts | `accounts.rs` (4) | `cargo test accounts::` |
 | Sign-in PTY (link finder, real `claude auth login` output) | `login.rs` (3) | `cargo test login::` |
@@ -35,7 +35,7 @@ CI (`ci.yml`) runs everything on every push; `website.yml` runs the Python tests
 | Phone link (Rust) | `remote/crypto.rs` (3), `remote/mod.rs` (9), `remote/push.rs` (3), `remote/store.rs` (4), `remote/twofa.rs` (3) | `cargo test remote::` (or `remote::crypto::` etc.) |
 | Relay | `relay/test/core.test.ts` (11) | `npm test --prefix relay` |
 | Phone page | no unit tests; `phone/test/e2e-phone.ts` (driven by `real_relay_round_trip`), `phone/test/fake-wren.ts` (manual: `node --experimental-strip-types phone/test/fake-wren.ts <relay base>`) | `npm run check:phone` |
-| App UI screens | Playwright scripts with mocked IPC, OUTSIDE the repo in `/tmp/wren-pw` (`journal.cjs` = Journal skill; `models-tasks-changes.cjs` = own models, background tasks, code changes, 56 checks, + its `mock.js`, made 2026-12-25; the older ones are gone) | `npm run dev`, then `node /tmp/wren-pw/<screen>.cjs http://localhost:1420/ light` (and `dark`) |
+| App UI screens | Playwright scripts with mocked IPC, OUTSIDE the repo in `/tmp/wren-pw` (`journal.cjs` = Journal skill; `models-tasks-changes.cjs` = own models, background tasks, code changes, 56 checks, + its `mock.js`, made 2026-12-25; `changes-notify.cjs` = untracked / nothing changed / badge / notification / waiting, 24 checks; the older ones are gone) | `npm run dev`, then `node /tmp/wren-pw/<screen>.cjs http://localhost:1420/ light` (and `dark`) |
 
 ## Opt-in tests (only when the work is about them)
 
@@ -47,6 +47,7 @@ Each returns at once without its env var (20 of the 137 Rust tests).
 | Real CLIs against fake APIs (12 `sessions::real_*`) | `WREN_FAKE_API…`, `WREN_FAKE_OPENAI`, `WREN_FAKE_CODEX_HOME`, `WREN_FAKE_EDIT_*`, `WREN_FAKE_DIR`/`WREN_FAKE_LOG` = the fake servers (`/tmp/wren-pw/fake-anthropic.mjs` on :8765, `fake-openai.mjs`); see the "Verified" lines in the `turns-*.md` files |
 | Feedback receiver end to end (needs python3) | `WREN_FEEDBACK_E2E=1 cargo test real_receiver` |
 | Relay + phone end to end | `WREN_RELAY_E2E=1 cargo test real_relay_round_trip -- --nocapture` |
+| Can Wren track this folder, how fast (only reads it) | `WREN_TRACK_DIR=<folder> cargo test track_a_folder -- --nocapture` |
 | Tabler icon download | `WREN_REAL_DOWNLOAD=1 cargo test real_tabler_download -- --nocapture` |
 | Manual servers / exports | `WREN_DESIGN_DIR=<project> cargo test serve_designs_for_a_while -- --nocapture`; `WREN_LOCK_E2E=<dir> WREN_RELAY_URL=http://localhost:PORT cargo test serve_phone_lock_for_a_while -- --nocapture`; `WREN_EXPORT_SVG=<project>/images/x.svg cargo test export_a_file` |
 

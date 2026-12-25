@@ -1,6 +1,6 @@
 // @ts-nocheck -- plain Node test, run with: node --experimental-strip-types --no-warnings src/lib/changes.test.ts
 import assert from 'node:assert/strict';
-import { counts, isUndone, namedIn, pathFor, rowsOf, shared, span, withRefs, workEnded, workStarted } from './changes.ts';
+import { couldChange, counts, filesChanged, folderKnown, folderRead, isUndone, namedIn, nothingText, pathFor, rowsOf, shared, span, untrackedText, withRefs, workEnded, workStarted } from './changes.ts';
 
 const h = { old: 38, new: 38, where: '', lines: [' fn() {', '-  let a = round(x);', '-  b();', '+  let a = floor(x);', '+  completely different', ' }'] };
 const rows = rowsOf(h);
@@ -37,4 +37,21 @@ assert.equal(shared('pane-1', '/p', from), true);
 assert.equal(shared('pane-1', '/other', from), false);
 const set = { root: '/p', more: 0, files: [f('src/a.ts'), f('src/b.ts')] };
 assert.deepEqual(namedIn(set, '/p', [{ role: 'tool', detail: '/p/src/a.ts' }, { role: 'assistant', detail: 'src/b.ts' }]).files.map((x) => x.path), ['src/a.ts']);
+// ... and names what it left out, instead of dropping it silently
+assert.deepEqual(namedIn({ ...set, more: 3 }, '/p', [{ role: 'tool', detail: '/p/src/a.ts' }]).others, ['src/b.ts', '3 more']);
+assert.equal(namedIn(set, '/p', [{ role: 'tool', detail: 'src/a.ts src/b.ts' }]).others, undefined);
+
+// an answer without a block always gets a reason
+for (const why of ['git', 'gone', 'home', 'large', 'many', 'failed', 'compare', 'late']) assert.match(untrackedText(why), /^Code changes not tracked: .{20,}\.$/);
+assert.equal(untrackedText('something new'), untrackedText('failed'));
+const tool = (text) => ({ role: 'tool', text });
+assert.equal(couldChange([{ role: 'user', text: 'Bash' }, tool('Read'), tool('Grep'), tool('read_file'), tool('web_search'), tool('AskUserQuestion'), tool('ToolSearch')]), false);
+for (const t of ['Bash', 'Edit', 'Write', 'shell', 'edit', 'run_command', 'write_file', 'mcp__x__do', 'NotebookEdit']) assert.equal(couldChange([tool(t)]), true, t);
+assert.equal(nothingText({ root: '/p', files: [], more: 0 }), 'No tracked files changed.');
+assert.match(nothingText({ root: '/p', files: [], more: 0, others: ['a', 'b', 'c', 'd', 'e', 'f'] }), /a, b, c, d, e and 1 more\.$/);
+assert.match(nothingText({ root: '/p', files: [], more: 0, late: true }), /may be missing/);
+assert.deepEqual([filesChanged(1), filesChanged(3)], ['1 file changed', '3 files changed']);
+assert.equal(folderKnown('/p'), false);
+folderRead('/p/');
+assert.equal(folderKnown('/p'), true);
 console.log('changes: ok');

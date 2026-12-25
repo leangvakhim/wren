@@ -242,7 +242,7 @@ export interface Msg {
   id: number;
   /** notice = something Wren handled for you this turn ('details' = old raw logs, no longer shown). */
   /** visual = a page the AI made (`detail` = its path), opened in the browser panel. */
-  /** changes = the code this answer changed (`changes`). */
+  /** changes = the code this answer changed (`changes`), or a line that says why there is no block (`track`). */
   role: 'user' | 'assistant' | 'tool' | 'error' | 'info' | 'notice' | 'details' | 'approval' | 'question' | 'divider' | 'visual' | 'changes';
   text: string;
   /** Tool calls: the command/file/query. */
@@ -278,6 +278,8 @@ export interface Msg {
   answers?: Record<string, string[]>;
   questionState?: 'waiting' | 'answered' | 'skipped' | 'expired';
   changes?: AnswerChanges;
+  /** Without `changes`: 'none' = nothing changed, 'off' = Wren couldn't track this answer (`text` = why). */
+  track?: 'none' | 'off';
 }
 
 /** What a pane tells the window about its task (the background list, "Pause all"). */
@@ -339,6 +341,10 @@ export interface AnswerChanges {
   files: ChangedFile[];
   /** Changed files that aren't in the list. */
   more: number;
+  /** Also changed meanwhile, but no step of this answer names them (another pane works in the same folder). */
+  others?: string[];
+  /** The AI started before Wren had read the whole folder: its first changes may be missing. */
+  late?: boolean;
 }
 
 /** One question of a question form the AI asked (Claude AskUserQuestion, Codex request_user_input). */

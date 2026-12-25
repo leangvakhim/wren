@@ -23,6 +23,31 @@ this shape:
 Leave out the groups a release doesn't need. The website takes the title and
 sentence from the bold first line, and the date from the GitHub release.
 
+## 0.4.2
+
+**You always see what an answer changed, or why Wren can't show it.** In larger
+folders without git, the block with the changed lines was missing and nothing
+told you.
+
+### New
+- **"3 files changed" badge** at the top of a pane when an answer changed files
+  and you haven't seen them yet. Click it to go there. The notification when a
+  task finishes says it too.
+- **No tracked files changed**: a small line when the AI ran commands or edits
+  but no file is different.
+
+### Improved
+- **Much larger folders without git are tracked**: up to 50,000 files or 2 GB
+  (it was 5,000 files or 100 MB). Files above 5 MB don't count any more.
+- **The first message in a large folder waits until Wren is ready** (15 seconds
+  at most), so no early change is missed.
+
+### Fixed
+- **A missing block is never silent**: when Wren can't track an answer, a note
+  under it says why and what you can do.
+- With two chats at work in one folder, files that a chat's steps don't name
+  were left out without a word. Their names are listed now.
+
 ## 0.4.1
 
 **Journal: a research partner from the first idea to a published paper.** A new

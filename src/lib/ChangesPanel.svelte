@@ -7,12 +7,15 @@
   /** The side panel's Changes tab: every code change of the chat, answer by answer. */
   let {
     answers,
+    untracked = false,
     locked,
     onundo,
     onask,
   }: {
     /** The messages with changes, and what you had asked. */
     answers: { m: Msg; asked: string }[];
+    /** Wren couldn't track the last answer (the chat says why). */
+    untracked?: boolean;
     locked: boolean;
     onundo: (m: Msg, picks: { file: ChangedFile; hunks: ChangeHunk[] }[], undo: boolean) => Promise<string>;
     onask: (m: Msg, ref: LineRef) => void;
@@ -41,8 +44,9 @@
 </script>
 
 <div class="cp" role="tabpanel" aria-label="Changes">
+  {#if untracked}<p class="empty warn" role="status">Code changes of the last answer were not tracked. The note under it in the chat says why.</p>{/if}
   {#if !answers.length}
-    <p class="empty">No code changes in this chat yet. When the AI changes a file, the lines appear here.</p>
+    {#if !untracked}<p class="empty">No code changes in this chat yet. When the AI changes a file, the lines appear here.</p>{/if}
   {:else}
     <div class="bar">
       <div class="w-seg" role="group" aria-label="Which changes">
@@ -69,6 +73,7 @@
 <style>
   .cp { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
   .empty { margin: auto; padding: 20px; max-width: 36ch; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.5; }
+  .empty.warn { margin: 12px auto; padding: 10px 14px; border-radius: 8px; background: var(--warn-bg); color: var(--text); }
   .bar { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; padding: 6px 8px; border-bottom: 1px solid var(--border); }
   .nav { display: flex; align-items: center; gap: 4px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .nav button:disabled { opacity: 0.35; cursor: default; }

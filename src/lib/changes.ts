@@ -131,11 +131,56 @@ export function workEnded(pane: string) {
 /** Another pane worked in this folder since `from`. */
 export const shared = (pane: string, root: string, from: number) => work.some((w) => w.pane !== pane && w.root === root && (w.to === null || w.to >= from));
 
-/** Only the files this answer's own steps name (another pane changed the rest). */
+/** Only the files this answer's own steps name. The rest is probably another pane's work, so it's listed by name in `others`. */
 export function namedIn(c: AnswerChanges, cwd: string, steps: Pick<Msg, 'role' | 'detail'>[]): AnswerChanges {
   const text = steps
     .filter((m) => m.role === 'tool' && m.detail)
     .map((m) => clean(m.detail!))
     .join('\n');
-  return { ...c, more: 0, files: c.files.filter((f) => text.includes(pathFor(cwd, c.root, f.path)) || text.includes(f.path)) };
+  const mine = (f: ChangedFile) => text.includes(pathFor(cwd, c.root, f.path)) || text.includes(f.path);
+  const others = c.files.filter((f) => !mine(f)).map((f) => f.path);
+  if (c.more) others.push(`${c.more} more`);
+  return { ...c, more: 0, files: c.files.filter(mine), ...(others.length ? { others } : {}) };
 }
+
+// ---- answers without a block: the chat always says why ----
+
+/** Why Wren couldn't track an answer: `Why` in changes.rs, plus what only the app can see. */
+export type Untracked = 'git' | 'gone' | 'home' | 'large' | 'many' | 'failed' | 'compare' | 'late';
+
+const UNTRACKED: Record<Untracked, string> = {
+  git: "git isn't installed on this computer. Install git, then restart Wren.",
+  gone: "the project folder isn't there any more.",
+  home: 'this chat works in your home folder or the whole disk. Choose a project folder.',
+  large: 'this folder has no git and is too large (more than 50,000 files or 2 GB). Choose a smaller folder, or run "git init" in it and list the large folders in .gitignore.',
+  many: 'more than 50,000 files are new or changed. Commit them, or list the large folders in .gitignore.',
+  failed: "git couldn't read this folder.",
+  compare: "git couldn't compare the folder after the answer.",
+  late: "the folder wasn't read in time. Your next message should be tracked.",
+};
+export const untrackedText = (why: string) => `Code changes not tracked: ${UNTRACKED[why as Untracked] ?? UNTRACKED.failed}`;
+
+export const LATE = 'The AI started before Wren had read the whole folder, so its first changes may be missing.';
+
+/** Tools that only look. Anything else (commands, edits, unknown tools) could have changed files. */
+const LOOKS = /^(read|read_file|view|view_file|glob|grep|ls|list_\w+|search\w*|web_?search|web_?fetch|tool_?search|todo\w*|update_steps|update_plan|ask\w*)$/i;
+export const couldChange = (steps: Pick<Msg, 'role' | 'text'>[]) => steps.some((m) => m.role === 'tool' && !LOOKS.test(m.text.trim()));
+
+/** The line for an answer that changed nothing Wren can see. */
+export function nothingText(c: AnswerChanges): string {
+  const parts = ['No tracked files changed.'];
+  if (c.others?.length) parts.push(`${othersText(c.others)}`);
+  if (c.late) parts.push(LATE);
+  return parts.join(' ');
+}
+export function othersText(others: string[]): string {
+  const shown = others.slice(0, 5).join(', ');
+  return `Also changed while another chat worked in this folder: ${shown}${others.length > 5 ? ` and ${others.length - 5} more` : ''}.`;
+}
+
+export const filesChanged = (n: number) => `${n} file${n === 1 ? '' : 's'} changed`;
+
+/** Folders read completely since Wren started: only the first read can be slow. */
+const known = new Set<string>();
+export const folderKnown = (cwd: string) => known.has(clean(cwd));
+export const folderRead = (cwd: string) => void known.add(clean(cwd));

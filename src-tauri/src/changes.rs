@@ -23,10 +23,11 @@ use serde::{Deserialize, Serialize};
 /// Files above this size are left out.
 const MAX_FILE: u64 = 5 * 1024 * 1024;
 /// More changed or new files than this in the folder: no snapshot.
-const MAX_LIST: usize = 20_000;
-/// A folder without git: at most this many files and bytes.
-const MAX_PLAIN_FILES: usize = 5_000;
-const MAX_PLAIN_BYTES: u64 = 100 * 1024 * 1024;
+const MAX_LIST: usize = 50_000;
+/// A folder without git: at most this many files and bytes (files that are
+/// left out anyway don't count as bytes).
+const MAX_PLAIN_FILES: usize = 50_000;
+const MAX_PLAIN_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 /// What one answer's block shows (it's saved with the chat).
 const MAX_FILES: usize = 200;
 const MAX_FILE_LINES: usize = 1_500;
@@ -34,6 +35,8 @@ const MAX_FILE_TEXT: usize = 100_000;
 const MAX_TOTAL_TEXT: usize = 400_000;
 const MAX_PATCH: u64 = 16 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
+/// Reading every file of a large folder for the first time.
+const TIMEOUT_READ: Duration = Duration::from_secs(180);
 
 /// Never in a snapshot (when untracked): secrets and downloaded packages.
 const SKIP: &[&str] = &[".DS_Store", ".env", ".env.*", "*.pem", "*.key", "node_modules/", ".venv/", "__pycache__/"];
@@ -91,6 +94,41 @@ pub struct Snap {
     pub tree: String,
 }
 
+/// Why a folder can't be tracked. The chat says so under the answer
+/// (`untrackedText` in changes.ts): a missing block must never be silent.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Why {
+    /// git isn't installed.
+    Git,
+    /// The folder isn't there (any more).
+    Gone,
+    /// The home folder, or the whole disk.
+    Home,
+    /// A folder without git above the limits.
+    Large,
+    /// A repository with too many new or changed files.
+    Many,
+    /// git couldn't read the folder.
+    Failed,
+}
+
+/// The answer to `changes_begin`: a snapshot, or why there is none.
+#[derive(Serialize, Debug, Default)]
+pub struct Begin {
+    pub snap: Option<Snap>,
+    pub why: Option<Why>,
+}
+
+impl From<Result<Snap, Why>> for Begin {
+    fn from(r: Result<Snap, Why>) -> Self {
+        match r {
+            Ok(s) => Self { snap: Some(s), why: None },
+            Err(w) => Self { snap: None, why: Some(w) },
+        }
+    }
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Failed {
     pub path: String,
@@ -130,6 +168,10 @@ fn git_bin() -> Option<PathBuf> {
 
 /// Run git in `dir`; Some(output) when it worked.
 fn git(dir: &Path, env: &[(&str, &Path)], args: &[&str], input: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    git_within(TIMEOUT, dir, env, args, input)
+}
+
+fn git_within(limit: Duration, dir: &Path, env: &[(&str, &Path)], args: &[&str], input: Option<Vec<u8>>) -> Option<Vec<u8>> {
     let mut cmd = std::process::Command::new(git_bin()?);
     cmd.current_dir(dir)
         .args(["-c", "core.quotepath=false", "-c", "core.fsmonitor=false", "-c", "core.safecrlf=false", "--no-pager"])
@@ -164,7 +206,7 @@ fn git(dir: &Path, env: &[(&str, &Path)], args: &[&str], input: Option<Vec<u8>>)
         let _ = std::io::copy(&mut out, &mut std::io::sink());
         buf
     });
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + limit;
     let status = loop {
         if let Some(s) = child.try_wait().ok()? {
             break s;
@@ -194,7 +236,7 @@ fn repo_of(cwd: &Path) -> Option<(PathBuf, Repo)> {
 }
 
 /// A folder without git: small enough to look at before every message?
-fn small_enough(root: &Path) -> bool {
+fn small_enough(root: &Path, max_files: usize, max_bytes: u64) -> bool {
     let skip = |name: &str| name == ".git" || SKIP.iter().chain(SKIP_PLAIN).any(|s| s.strip_suffix('/') == Some(name));
     let (mut files, mut bytes) = (0usize, 0u64);
     let mut todo = vec![root.to_path_buf()];
@@ -209,8 +251,9 @@ fn small_enough(root: &Path) -> bool {
                 continue;
             }
             files += 1;
-            bytes += e.metadata().map(|m| m.len()).unwrap_or(0).min(MAX_FILE);
-            if files > MAX_PLAIN_FILES || bytes > MAX_PLAIN_BYTES || todo.len() > MAX_PLAIN_FILES {
+            // Large data files are never in a snapshot, so they cost nothing.
+            bytes += e.metadata().map(|m| m.len()).ok().filter(|n| *n <= MAX_FILE).unwrap_or(0);
+            if files > max_files || bytes > max_bytes || todo.len() > max_files {
                 return false;
             }
         }
@@ -232,19 +275,24 @@ impl Snapshots {
         Self { dir }
     }
 
-    /// The folder as it is now, or None when it can't be tracked (no git on
-    /// the computer, a very large folder without git, the home folder).
-    pub fn take(&self, cwd: &str) -> Option<Snap> {
-        let cwd = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir())?;
+    /// The folder as it is now, or why it can't be tracked.
+    pub fn take(&self, cwd: &str) -> Result<Snap, Why> {
+        let cwd = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir()).ok_or(Why::Gone)?;
+        if git_bin().is_none() {
+            return Err(Why::Git);
+        }
         let (root, repo) = match repo_of(&cwd) {
-            Some((root, repo)) => (std::fs::canonicalize(root).ok()?, Some(repo)),
+            Some((root, repo)) => (std::fs::canonicalize(root).map_err(|_| Why::Failed)?, Some(repo)),
             None => (cwd, None),
         };
-        if home().is_some_and(|h| h == root) || root.parent().is_none() || (repo.is_none() && !small_enough(&root)) {
-            return None;
+        if home().is_some_and(|h| h == root) || root.parent().is_none() {
+            return Err(Why::Home);
+        }
+        if repo.is_none() && !small_enough(&root, MAX_PLAIN_FILES, MAX_PLAIN_BYTES) {
+            return Err(Why::Large);
         }
         let tree = self.tree(&root, repo.as_ref())?;
-        Some(Snap { root: root.to_string_lossy().to_string(), tree })
+        Ok(Snap { root: root.to_string_lossy().to_string(), tree })
     }
 
     fn shadow(&self, root: &Path) -> PathBuf {
@@ -278,26 +326,26 @@ impl Snapshots {
         Some(dir)
     }
 
-    fn tree(&self, root: &Path, repo: Option<&Repo>) -> Option<String> {
-        let dir = self.prepare(root, repo)?;
+    fn tree(&self, root: &Path, repo: Option<&Repo>) -> Result<String, Why> {
+        let dir = self.prepare(root, repo).ok_or(Why::Failed)?;
         // Its own index file each time: two panes may work in one folder.
         let index = dir.join(format!("index-{}", COUNT.fetch_add(1, Ordering::Relaxed)));
         let base = repo.map(|r| r.index.clone()).unwrap_or_else(|| dir.join("base"));
         if base.is_file() {
-            std::fs::copy(&base, &index).ok()?;
+            std::fs::copy(&base, &index).map_err(|_| Why::Failed)?;
         }
         let env: [(&str, &Path); 3] = [("GIT_DIR", &dir), ("GIT_WORK_TREE", root), ("GIT_INDEX_FILE", &index)];
-        let tree = write_tree(root, &env).or_else(|| {
+        let tree = write_tree(root, &env).or_else(|_| {
             // A merge with conflicts, or an index Wren can't use alone: start from the last commit.
             let _ = std::fs::remove_file(&index);
             if repo.is_some()
                 && let Some(head) = git(root, &[], &["rev-parse", "--verify", "-q", "HEAD^{tree}"], None)
             {
-                git(root, &env, &["read-tree", &text(head)], None)?;
+                git(root, &env, &["read-tree", &text(head)], None).ok_or(Why::Failed)?;
             }
             write_tree(root, &env)
         });
-        if tree.is_some() && repo.is_none() {
+        if tree.is_ok() && repo.is_none() {
             let _ = std::fs::rename(&index, dir.join("base"));
         }
         let _ = std::fs::remove_file(&index);
@@ -308,7 +356,7 @@ impl Snapshots {
     pub fn since(&self, snap: &Snap) -> Option<ChangeSet> {
         let root = PathBuf::from(&snap.root);
         let repo = repo_of(&root).map(|(_, r)| r);
-        let now = self.tree(&root, repo.as_ref())?;
+        let now = self.tree(&root, repo.as_ref()).ok()?;
         if now == snap.tree {
             return Some(ChangeSet::default());
         }
@@ -326,14 +374,14 @@ impl Snapshots {
 }
 
 /// Bring the index up to date with the folder and write it as a tree.
-fn write_tree(root: &Path, env: &[(&str, &Path)]) -> Option<String> {
+fn write_tree(root: &Path, env: &[(&str, &Path)]) -> Result<String, Why> {
     // -m: changed or deleted, -o: new (not ignored)
-    let list = git(root, env, &["ls-files", "-z", "-m", "-o", "--exclude-standard"], None)?;
+    let list = git(root, env, &["ls-files", "-z", "-m", "-o", "--exclude-standard"], None).ok_or(Why::Failed)?;
     let mut paths: Vec<&[u8]> = list.split(|b| *b == 0).filter(|p| !p.is_empty() && !p.ends_with(b"/")).collect();
     paths.sort_unstable();
     paths.dedup();
     if paths.len() > MAX_LIST {
-        return None;
+        return Err(Why::Many);
     }
     let mut input = vec![];
     for p in paths {
@@ -345,9 +393,9 @@ fn write_tree(root: &Path, env: &[(&str, &Path)]) -> Option<String> {
         input.push(0);
     }
     if !input.is_empty() {
-        git(root, env, &["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], Some(input))?;
+        git_within(TIMEOUT_READ, root, env, &["update-index", "-z", "--add", "--remove", "--replace", "--stdin"], Some(input)).ok_or(Why::Failed)?;
     }
-    Some(text(git(root, env, &["write-tree"], None)?)).filter(|t| !t.is_empty())
+    git(root, env, &["write-tree"], None).map(text).filter(|t| !t.is_empty()).ok_or(Why::Failed)
 }
 
 /// Folders where Wren itself keeps copies.
@@ -759,6 +807,55 @@ mod tests {
         t.write("pic.bin", "\0\x01");
         t.write("node_modules/x/y.js", "no\n");
         round_trip(&t);
+    }
+
+    #[test]
+    fn every_missing_snapshot_has_a_reason() {
+        let t = Tmp::new("why");
+        let s = Snapshots::new(&t.0);
+        assert_eq!(s.take(&t.0.join("not there").to_string_lossy()).unwrap_err(), Why::Gone);
+        if let Some(h) = home() {
+            assert_eq!(s.take(&h.to_string_lossy()).unwrap_err(), Why::Home);
+        }
+        let begin = |r| serde_json::to_string(&Begin::from(r)).unwrap();
+        assert_eq!(begin(Err(Why::Large)), r#"{"snap":null,"why":"large"}"#);
+        assert_eq!(begin(Ok(Snap { root: "/p".into(), tree: "a".into() })), r#"{"snap":{"root":"/p","tree":"a"},"why":null}"#);
+    }
+
+    /// The bug of 0.4.1: big data files, which are never in a snapshot, used
+    /// up the size limit of a folder without git, and its block disappeared.
+    #[test]
+    fn big_data_files_dont_stop_tracking() {
+        let t = Tmp::new("data");
+        t.write("a.py", TEN);
+        for i in 0..30 {
+            // Sparse files: 30 x 6 MB without using the disk.
+            std::fs::File::create(t.project().join(format!("data{i}.bin"))).unwrap().set_len(MAX_FILE + 1024 * 1024).unwrap();
+        }
+        assert!(small_enough(&t.project(), 31, 1000), "only a.py counts");
+        assert!(!small_enough(&t.project(), 30, 1000), "too many files");
+        assert!(!small_enough(&t.project(), 31, 10), "too many bytes");
+        let s = Snapshots::new(&t.0);
+        let snap = s.take(&t.project().to_string_lossy()).unwrap();
+        t.write("notes.md", "# new\n");
+        let c = s.since(&snap).unwrap();
+        assert_eq!(c.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["notes.md"]);
+    }
+
+    /// Can Wren track a real folder, and how fast? (Only reads it.)
+    /// `WREN_TRACK_DIR=<folder> cargo test track_a_folder -- --nocapture`
+    #[test]
+    fn track_a_folder() {
+        let Ok(dir) = std::env::var("WREN_TRACK_DIR") else { return };
+        let t = Tmp::new("real");
+        let s = Snapshots::new(&t.0);
+        for round in ["first", "again"] {
+            let start = Instant::now();
+            let r = s.take(&dir);
+            println!("{round}: {:?} in {:?}", r.as_ref().map(|s| &s.tree), start.elapsed());
+            let changed = r.ok().and_then(|snap| s.since(&snap)).map(|c| c.files.len() + c.more);
+            println!("  changed meanwhile: {changed:?}");
+        }
     }
 
     #[test]

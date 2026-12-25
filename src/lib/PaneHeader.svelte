@@ -3,6 +3,7 @@
   import AiGlyph from './AiGlyph.svelte';
   import Popover from './Popover.svelte';
   import { accounts, accountsFor, isUsable, STATUS_LABEL } from './accounts.svelte';
+  import { filesChanged } from './changes';
   import { github } from './github.svelte';
   import { levelOf, planLimits, usedNow } from './planLimits.svelte';
   import { PERMISSIONS, PROVIDERS, type Account, type PaneConfig, type Permission, type Provider } from './types';
@@ -24,6 +25,9 @@
     browserOpen,
     closable,
     changeCount = 0,
+    untracked = false,
+    freshCount = 0,
+    onfresh,
     onchanges,
     onprovider,
     onaccount,
@@ -51,6 +55,12 @@
     closable: boolean;
     /** Answers in this chat that changed code. */
     changeCount?: number;
+    /** Wren couldn't track the last answer. */
+    untracked?: boolean;
+    /** Changed files you haven't seen yet: the badge. */
+    freshCount?: number;
+    /** Goes to the block with those files. */
+    onfresh: () => void;
     /** Shows the code changes in the side panel. */
     onchanges: () => void;
     onprovider: () => void;
@@ -219,6 +229,12 @@
   {/if}
 
   <span class="ph-r">
+    {#if freshCount}
+      <button class="fresh" onclick={onfresh} aria-label={`${filesChanged(freshCount)}. Show the code changes`} title={`${filesChanged(freshCount)}: show the code changes`}>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM9 10h6M12 13V7M9 17h6" /></svg>
+        <span>{freshCount}<span class="fresh-l">{filesChanged(freshCount).slice(String(freshCount).length)}</span></span>
+      </button>
+    {/if}
     {#if !narrow}
       <button
         class="ib"
@@ -260,7 +276,7 @@
   </div>
   <button class="pm-item" role="menuitem" onclick={() => { browserMenu = false; moreOpen = false; onchanges(); }}>
     <span class="pm-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM9 10h6M12 13V7M9 17h6" /></svg></span>
-    <span class="pm-t"><span>Code changes</span><small class="wrap">{changeCount ? 'Every line this chat changed, with undo' : 'Nothing changed in this chat yet'}</small></span>
+    <span class="pm-t"><span>Code changes</span><small class="wrap">{untracked ? 'The last answer was not tracked: see the note under it' : changeCount ? 'Every line this chat changed, with undo' : 'Nothing changed in this chat yet'}</small></span>
   </button>
   <div class="pm-row" class:off={agy}>
     <span class="pm-tile"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 4 7 17 2.5-7.5L21 11z" /></svg></span>
@@ -407,6 +423,9 @@
   .ptitle.none { opacity: 0.7; }
   .ren { flex: 1; min-width: 80px; height: 28px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; font-size: 13px; outline: none; }
   .ph-r { display: flex; align-items: center; gap: 1px; margin-left: auto; flex: none; }
+  .fresh { display: inline-flex; align-items: center; gap: 5px; height: 24px; margin-right: 4px; padding: 0 9px 0 7px; border: 0; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .fresh:hover { background: var(--surface-2); }
+  .fresh:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .bdot { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent-fill); }
 
   /* step by step, never wrapping: title, then the permission word, then the AI name */
@@ -414,5 +433,6 @@
   :global(.pane[data-w='s']) .perm-l, :global(.pane[data-w='xs']) .perm-l { display: none; }
   :global(.pane[data-w='s']) .perm, :global(.pane[data-w='xs']) .perm { padding: 0; width: 26px; justify-content: center; }
   :global(.pane[data-w='xs']) .who-ai, :global(.pane[data-w='xs']) .who-sep { display: none; }
+  :global(.pane[data-w='s']) .fresh-l, :global(.pane[data-w='xs']) .fresh-l { display: none; }
   @media (prefers-reduced-motion: reduce) { .who, .perm { transition: none; } }
 </style>

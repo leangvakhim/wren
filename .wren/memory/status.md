@@ -13,8 +13,10 @@ Still unverified on the Mac: real plan-limit numbers from signed-in accounts (sh
 
 ## Next steps
 
-- 0.4.1: tagged, but the Intel Mac upload failed (the Mac lost its connection to GitHub), so the draft in wren-releases waits. Finish it: Actions -> release -> Run workflow on `main` (NOT the tag: v0.4.1's workflow still asks for the self-hosted runner).
-- User still has to remove the offline runner `MacBook-Air-7` and the variable `MAC_RUNNER` in GitHub's settings, and may delete `~/actions-runner`.
+- New Year look (Dec 25 to Jan 3, counts down from now): MOCKUP only, `designs/new-year-look.jsx` (2026-12-25, see `new-year-look.md`). Waits for the user's yes before it is built; release as soon as possible: the countdown already runs.
+- 0.4.2 (2026-12-25): a missing change block always gets a reason, larger folders without git, badge + notification (see `code-changes.md`). NOT verified in the running app: a real AI turn, the real Mac notification text.
+- 0.4.1: released (the release workflow on `main` finished green after the runner change).
+- User still has to remove the offline runner `MacBook-Air-7` and the variable `MAC_RUNNER` in GitHub's settings. `~/actions-runner` was deleted from the Mac (2026-12-25).
 - Journal skill (0.4.1, see `journal.md`): stages 1 + 2 tried with real Claude Sonnet through the CLI (stops, paywalled list, DOIs all real). NOT verified: stages 3-9, Codex and Antigravity, the question forms inside the running app, the last wording change (web search + follow references) with a real AI.
 - 0.4.0 (2026-12-25): own models, background tasks and code changes are built from the mockup `designs/models-background-changes.jsx` (see `models.md`, `background-tasks.md`, `code-changes.md`). NOT verified in the running app: a real AI turn with the changes block, the quit question (window close + Cmd+Q), "Open in my editor", the native page next to the Changes tab, Windows / Linux.
 - Memory moved to `.wren/memory/` (2026-12-12): claude.md / AGENTS.md are short pointers; the old `claude/` folder is kept but stale (user's choice). Delete it once the new layout has proven itself; Playwright scripts in `/tmp/wren-pw` other than `skills-memory.cjs` are gone (see `tests.md`).
